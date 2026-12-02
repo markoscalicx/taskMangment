@@ -42,7 +42,7 @@
 
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Assigned Developers</th><th>Areas</th><th>Due Date</th><th>End Date</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Assigned Developers</th><th>Areas</th><th>Start Date</th><th>Due Date</th><th>Actions</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="empty" class="empty" hidden></div>
@@ -67,8 +67,8 @@
     "assignments": [
       { "area": "frontend", "assignee": "Marko Sobhy" }
     ],
-    "dueDate": "2026-12-15",
-    "endDate": null
+    "startDate": "2026-12-01",
+    "dueDate": "2026-12-15"
   },
   {
     "title": "Add dark mode toggle",
@@ -77,8 +77,8 @@
     "priority": "medium",
     "status": "todo",
     "assignments": [],
-    "dueDate": null,
-    "endDate": null
+    "startDate": null,
+    "dueDate": null
   }
 ]</pre>
   </div>
@@ -109,8 +109,8 @@
       <label>Type <select name="type"></select></label>
       <label>Priority <select name="priority"></select></label>
       <label>Status <select name="status"></select></label>
+      <label>Start Date <input name="startDate" type="date"></label>
       <label>Due Date <input name="dueDate" type="date"></label>
-      <label>End Date <input name="endDate" type="date"></label>
     </div>
     <fieldset>
       <legend>Assignments</legend>
@@ -134,6 +134,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
