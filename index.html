@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Manager</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <h1>Task Manager</h1>
+  <nav class="nav-group">
+    <button class="tab active" data-view="tasks">Tasks</button>
+    <button class="tab" data-view="ai">AI Bulk Task Generator</button>
+    <button id="theme-toggle" class="btn small" type="button" aria-label="Toggle dark mode">🌙 Dark</button>
+  </nav>
+</header>
+
+<main>
+<section id="view-tasks">
+  <div class="stats" id="stats"></div>
+
+  <div class="toolbar">
+    <input id="f-search" type="search" placeholder="Search title or description">
+    <select id="f-status"></select>
+    <select id="f-priority"></select>
+    <select id="f-type"></select>
+    <select id="f-area"></select>
+    <select id="f-dev"></select>
+    <label class="inline">Due from <input id="f-from" type="date"></label>
+    <label class="inline">to <input id="f-to" type="date"></label>
+    <button id="f-clear" class="btn">Clear Filters</button>
+  </div>
+
+  <div class="actions">
+    <span id="count" class="muted"></span>
+    <span class="spacer"></span>
+    <button id="export-filtered" class="btn">Export Filtered</button>
+    <button id="export-all" class="btn">Export All</button>
+    <button id="new-task" class="btn primary">+ New Task</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Assigned Developers</th><th>Areas</th><th>Due Date</th><th>Actions</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden></div>
+  </div>
+</section>
+
+<section id="view-ai" hidden>
+  <h2>Bulk Task Generator (JSON)</h2>
+  <p class="muted">Paste a JSON array of task objects below. Tasks are validated and previewed first; nothing is saved until you click Import All.</p>
+  <div class="example-box">
+    <div class="example-head">
+      <strong>Example JSON input (valid types: feature, bug, improvement | priorities: low, medium, high, critical | statuses: backlog, todo, in_progress, review, testing, done, blocked):</strong>
+      <button id="ai-example" class="btn small" type="button">Use Example</button>
+    </div>
+    <pre class="example-code">[
+  {
+    "title": "Fix notification counter",
+    "description": "Reset unread badge when notifications are opened",
+    "type": "bug",
+    "priority": "high",
+    "status": "backlog",
+    "assignments": [
+      { "area": "frontend", "assignee": "Alice" }
+    ],
+    "dueDate": "2026-12-15"
+  },
+  {
+    "title": "Add dark mode toggle",
+    "description": "Support light and dark themes with saved preference",
+    "type": "feature",
+    "priority": "medium",
+    "status": "todo",
+    "assignments": [],
+    "dueDate": null
+  }
+]</pre>
+  </div>
+  <textarea id="ai-input" rows="12" placeholder='[{"title": "Fix login bug", "description": "...", "type": "bug", "priority": "high", "status": "backlog", "assignments": [], "dueDate": null}]'></textarea>
+  <div class="actions">
+    <button id="ai-generate" class="btn primary">Preview JSON Tasks</button>
+    <span id="ai-loading" class="muted" hidden>Parsing…</span>
+    <span class="spacer"></span>
+    <button id="ai-import" class="btn primary" hidden>Import All</button>
+    <button id="ai-discard" class="btn" hidden>Discard</button>
+  </div>
+  <div id="ai-error" class="banner error" hidden></div>
+  <div class="table-wrap" id="ai-preview-wrap" hidden>
+    <table>
+      <thead><tr><th>#</th><th>Title</th><th>Description</th><th>Type</th><th>Priority</th><th>Status</th><th></th></tr></thead>
+      <tbody id="ai-rows"></tbody>
+    </table>
+  </div>
+</section>
+</main>
+
+<dialog id="task-dialog">
+  <form id="task-form" method="dialog">
+    <h3 id="dlg-title">New Task</h3>
+    <label>Title <input name="title" required></label>
+    <label>Description <textarea name="description" rows="3"></textarea></label>
+    <div class="grid">
+      <label>Type <select name="type"></select></label>
+      <label>Priority <select name="priority"></select></label>
+      <label>Status <select name="status"></select></label>
+      <label>Due Date <input name="dueDate" type="date"></label>
+    </div>
+    <fieldset>
+      <legend>Assignments</legend>
+      <div id="assign-list"></div>
+      <button type="button" id="add-assign" class="btn small">+ Add developer</button>
+    </fieldset>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" id="dlg-cancel" class="btn">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog">
+  <p id="confirm-text"></p>
+  <div class="actions"><span class="spacer"></span>
+    <button id="confirm-no" class="btn">Cancel</button>
+    <button id="confirm-yes" class="btn danger">Delete</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
