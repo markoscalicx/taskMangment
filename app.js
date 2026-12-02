@@ -214,12 +214,172 @@ const BulkJSON = {
   }
 };
 
-/* ========== Excel export (isolated: replace Exporter.run with your implementation) ========== */
+/* ========== Excel (.xlsx) export matching Report_Tasks template ========== */
+const XlsxBuilder = {
+  crcTable: (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })(),
+  crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = this.crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  },
+  zip(files) {
+    const enc = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0;
+    for (const { name, content } of files) {
+      const nameBytes = enc.encode(name);
+      const data = typeof content === 'string' ? enc.encode(content) : content;
+      const crc = this.crc32(data);
+      const lh = new ArrayBuffer(30);
+      const lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      parts.push(new Uint8Array(lh), nameBytes, data);
+
+      const ch = new ArrayBuffer(46);
+      const cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch), nameBytes);
+
+      offset += 30 + nameBytes.length + data.length;
+    }
+    const cdSize = central.reduce((s, b) => s + b.length, 0);
+    const eocd = new ArrayBuffer(22);
+    const ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(eocd)], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+  },
+  xmlEsc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  },
+  colName(idx) {
+    let s = '';
+    for (let n = idx + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+    return s;
+  },
+  strCell(ref, s, val) {
+    return `<c r="${ref}" s="${s}" t="inlineStr"><is><t>${this.xmlEsc(val)}</t></is></c>`;
+  },
+  numCell(ref, s, val) {
+    return `<c r="${ref}" s="${s}" t="n"><v>${val}</v></c>`;
+  },
+  formulaCell(ref, s, formula, val) {
+    return `<c r="${ref}" s="${s}"><f>${this.xmlEsc(formula)}</f><v>${val}</v></c>`;
+  },
+  build(tasks) {
+    const areas = [...new Set(tasks.flatMap(t => t.assignments.map(a => label(a.area))))];
+    const assignees = [...new Set(tasks.flatMap(t => t.assignments.map(a => a.assignee)))];
+    const areaTitle = areas.length === 1 ? areas[0] : (areas.length > 1 ? areas.join(' & ') : 'All');
+    const assigneeTitle = assignees.length === 1 ? assignees[0] : (assignees.length > 1 ? `${assignees.length} Developers` : 'Unassigned');
+    const reportTitle = `Report Tasks \u2013 ${areaTitle} (${assigneeTitle})`;
+    const slug = s => s.replace(/[^a-zA-Z0-9]+/g, '');
+    const fileName = `Report_Tasks_${slug(areaTitle) || 'All'}_${slug(assignees.length === 1 ? assignees[0] : assigneeTitle) || 'Tasks'}.xlsx`;
+
+    const headers = ['Work Item', 'Description', 'Category', 'Progress', 'Priority', 'Assigned to', 'Start date', 'Due date', 'Actual End Date', 'Project Location', 'Project Version', 'Issue Raised by', 'Why this Issue', 'Hours'];
+    const widths = [58, 70, 12, 14, 12, 22, 13, 13, 16, 20, 16, 26, 30, 9];
+    const colsXml = widths.map((w, i) => `<col width="${w}" customWidth="1" style="12" min="${i + 1}" max="${i + 1}"/>`).join('');
+
+    const lastRow = tasks.length + 2;
+    const taskRowsXml = [
+      `<row r="1" ht="30" customHeight="1" s="12">${this.strCell('A1', 11, reportTitle)}</row>`,
+      `<row r="2" ht="25" customHeight="1" s="12">${headers.map((h, i) => this.strCell(this.colName(i) + '2', 1, h)).join('')}</row>`,
+      ...tasks.map((t, idx) => {
+        const r = idx + 3;
+        const baseS = idx % 2 === 0 ? 2 : 5;
+        const progS = idx % 2 === 0 ? 3 : 6;
+        const devs = [...new Set(t.assignments.map(a => a.assignee))].join(', ');
+        const taskAreas = [...new Set(t.assignments.map(a => label(a.area)))].join(', ');
+        const vals = [
+          t.title, t.description, label(t.type), label(t.status), label(t.priority),
+          devs, '', t.dueDate || '', t.status === 'done' && t.dueDate ? t.dueDate : '',
+          taskAreas, '2.0', 'Internal - Scalicx Team', label(t.type), ''
+        ];
+        return `<row r="${r}" ht="36" customHeight="1" s="12">${vals.map((v, c) =>
+          this.strCell(this.colName(c) + r, c === 3 ? progS : baseS, v)
+        ).join('')}</row>`;
+      })
+    ].join('');
+
+    const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:N${lastRow}"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols>${colsXml}</cols><sheetData>${taskRowsXml}</sheetData><autoFilter ref="A2:N${lastRow}"/><mergeCells count="1"><mergeCell ref="A1:N1"/></mergeCells><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
+
+    const statusRows = ENUMS.status.map(st => ({
+      name: label(st),
+      count: tasks.filter(t => t.status === st).length
+    })).filter(x => x.count > 0);
+    const sumLast = statusRows.length + 2;
+    const sumRowsXml = [
+      `<row r="1" ht="24" customHeight="1">${['Progress', 'Tasks', 'Area', 'Assigned to'].map((h, i) => this.strCell(this.colName(i) + '1', 8, h)).join('')}</row>`,
+      ...statusRows.map((sr, i) => {
+        const r = i + 2;
+        return `<row r="${r}">${this.strCell('A' + r, 9, sr.name)}${this.formulaCell('B' + r, 9, `COUNTIF(Tasks!$D$3:$D$${lastRow},A${r})`, sr.count)}${this.strCell('C' + r, 9, areaTitle)}${this.strCell('D' + r, 9, assigneeTitle)}</row>`;
+      }),
+      `<row r="${sumLast}">${this.strCell('A' + sumLast, 10, 'Total')}${this.formulaCell('B' + sumLast, 10, statusRows.length ? `SUM(B2:B${sumLast - 1})` : '0', tasks.length)}</row>`
+    ].join('');
+    const sheet2 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:D${sumLast}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols><col width="18" customWidth="1" style="12" min="1" max="1"/><col width="10" customWidth="1" style="12" min="2" max="2"/><col width="22" customWidth="1" style="12" min="3" max="3"/><col width="28" customWidth="1" style="12" min="4" max="4"/></cols><sheetData>${sumRowsXml}</sheetData><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
+
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="6"><font><name val="Calibri"/><family val="2"/><color theme="1"/><sz val="11"/></font><font><name val="Arial"/><b val="1"/><color rgb="FFFFFFFF"/><sz val="13"/></font><font><name val="Arial"/><b val="1"/><color rgb="FFFFFFFF"/><sz val="11"/></font><font><name val="Arial"/><sz val="10"/></font><font><name val="Arial"/><b val="1"/><color rgb="FF375623"/><sz val="10"/></font><font><name val="Arial"/><b val="1"/><sz val="10"/></font></fonts><fills count="5"><fill><patternFill/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2E75B6"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF5F5F5"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="14"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="4" fillId="0" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="4" fillId="4" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="3" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="3" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+    const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+    const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Tasks" sheetId="1" r:id="rId1"/><sheet name="Summary" sheetId="2" r:id="rId2"/></sheets></workbook>`;
+    const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+
+    const blob = this.zip([
+      { name: '[Content_Types].xml', content: contentTypes },
+      { name: '_rels/.rels', content: rels },
+      { name: 'xl/workbook.xml', content: wb },
+      { name: 'xl/_rels/workbook.xml.rels', content: wbRels },
+      { name: 'xl/styles.xml', content: styles },
+      { name: 'xl/worksheets/sheet1.xml', content: sheet1 },
+      { name: 'xl/worksheets/sheet2.xml', content: sheet2 }
+    ]);
+    return { blob, fileName };
+  }
+};
+
 const Exporter = {
-  // PLACEHOLDER: replace the body of run() with the provided export method.
-  // `tasks` is the array of task objects to export; `scope` is 'filtered' or 'all'.
   run(tasks, scope) {
-    UI.toast(`Export (${scope}): ${tasks.length} tasks. Excel export implementation not yet provided.`, true);
+    if (!tasks.length) return UI.toast('No tasks to export.', true);
+    const { blob, fileName } = XlsxBuilder.build(tasks);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    UI.toast(`Exported ${tasks.length} task(s) (${scope}) to ${fileName}.`);
   }
 };
 
