@@ -4,9 +4,10 @@ const ENUMS = {
   type: ['feature', 'bug', 'improvement'],
   priority: ['low', 'medium', 'high', 'critical'],
   status: ['backlog', 'todo', 'in_progress', 'review', 'testing', 'done', 'blocked'],
-  area: ['frontend', 'backend', 'mobile']
+  area: ['frontend', 'backend', 'mobile'],
+  assignee: ['Marko Sobhy', 'Hazem Ali Sheba', 'Mohamed Ahmed Ali']
 };
-const TASK_KEYS = ['title', 'description', 'type', 'priority', 'status', 'assignments', 'dueDate'];
+const TASK_KEYS = ['title', 'description', 'type', 'priority', 'status', 'assignments', 'dueDate', 'endDate'];
 const label = v => v.replace('_', ' ').replace(/^./, c => c.toUpperCase());
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,6 +80,7 @@ const ScalicxAPI = {
       for (const item of rows) {
         try {
           const parsed = typeof item.name === 'string' ? JSON.parse(item.name) : item.name;
+          if (parsed && typeof parsed === 'object' && parsed.endDate === undefined) parsed.endDate = null;
           if (Validator.task(parsed).length === 0) {
             TaskIds.set(parsed, item.id);
             out.push(parsed);
@@ -135,6 +137,7 @@ const Validator = {
       if (!a || Object.keys(a).sort().join() !== 'area,assignee' || !ENUMS.area.includes(a.area) || typeof a.assignee !== 'string' || !a.assignee.trim()) e.push('invalid assignment');
     });
     if (t.dueDate !== null && !(typeof t.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate) && !isNaN(Date.parse(t.dueDate)))) e.push('dueDate must be YYYY-MM-DD or null');
+    if (t.endDate !== null && !(typeof t.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.endDate) && !isNaN(Date.parse(t.endDate)))) e.push('endDate must be YYYY-MM-DD or null');
     return e;
   },
   generated(arr, titles) {
@@ -205,6 +208,7 @@ const BulkJSON = {
     if (!arr.length) throw new Error('JSON array is empty.');
     const errs = [];
     arr.forEach((t, i) => {
+      if (t && typeof t === 'object' && t.endDate === undefined) t.endDate = null;
       Validator.task(t).forEach(m => errs.push(`Task ${i + 1}: ${m}`));
     });
     if (errs.length) {
@@ -315,11 +319,10 @@ const XlsxBuilder = {
         const baseS = idx % 2 === 0 ? 2 : 5;
         const progS = idx % 2 === 0 ? 3 : 6;
         const devs = [...new Set(t.assignments.map(a => a.assignee))].join(', ');
-        const taskAreas = [...new Set(t.assignments.map(a => label(a.area)))].join(', ');
         const vals = [
           t.title, t.description, label(t.type), label(t.status), label(t.priority),
-          devs, '', t.dueDate || '', t.status === 'done' && t.dueDate ? t.dueDate : '',
-          taskAreas, '2.0', 'Internal - Scalicx Team', label(t.type), ''
+          devs, '', t.dueDate || '', t.endDate || '',
+          'Embee Ismaillia', '2.0', 'Internal - Scalicx Team', label(t.type), ''
         ];
         return `<row r="${r}" ht="36" customHeight="1" s="12">${vals.map((v, c) =>
           this.strCell(this.colName(c) + r, c === 3 ? progS : baseS, v)
@@ -456,7 +459,7 @@ const UI = {
       const areas = [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') || '—';
       return `<tr><td><strong>${esc(t.title)}</strong><div class="desc">${esc(t.description)}</div></td>
         <td>${label(t.type)}</td><td>${this.badge('p', t.priority)}</td><td>${this.badge('s', t.status)}</td>
-        <td>${esc(devs)}</td><td>${areas}</td><td>${t.dueDate || '—'}</td>
+        <td>${esc(devs)}</td><td>${areas}</td><td>${t.dueDate || '—'}</td><td>${t.endDate || '—'}</td>
         <td><button class="btn small" data-act="edit" data-i="${Tasks.list.indexOf(t)}">Edit</button>
         <button class="btn small danger" data-act="del" data-i="${Tasks.list.indexOf(t)}">Delete</button></td></tr>`;
     }).join('');
@@ -466,10 +469,15 @@ const UI = {
       ? 'Loading tasks from Scalicx…'
       : (Tasks.list.length ? 'No tasks match the current filters.' : 'No tasks yet. Create one or use the AI Bulk Task Generator.');
   },
-  addAssignRow(a = { area: 'frontend', assignee: '' }) {
+  addAssignRow(a = { area: 'frontend', assignee: ENUMS.assignee[0] }) {
     const d = document.createElement('div'); d.className = 'arow';
-    d.innerHTML = `<select>${this.opts(ENUMS.area)}</select><input type="text" placeholder="Assigned to name" required><button type="button" class="btn small">✕</button>`;
-    d.children[0].value = a.area; d.children[1].value = a.assignee;
+    d.innerHTML = `<select>${this.opts(ENUMS.area)}</select><select>${this.opts(ENUMS.assignee)}</select><button type="button" class="btn small">✕</button>`;
+    d.children[0].value = a.area;
+    if (!ENUMS.assignee.includes(a.assignee)) {
+      const opt = document.createElement('option'); opt.value = a.assignee; opt.textContent = a.assignee;
+      d.children[1].appendChild(opt);
+    }
+    d.children[1].value = a.assignee;
     d.children[2].onclick = () => d.remove();
     $('assign-list').appendChild(d);
   },
@@ -479,6 +487,7 @@ const UI = {
     f.title.value = t ? t.title : ''; f.description.value = t ? t.description : '';
     f.type.value = t ? t.type : 'feature'; f.priority.value = t ? t.priority : 'medium'; f.status.value = t ? t.status : 'backlog';
     f.dueDate.value = t && t.dueDate ? t.dueDate : '';
+    f.endDate.value = t && t.endDate ? t.endDate : '';
     $('assign-list').innerHTML = ''; (t ? t.assignments : []).forEach(a => this.addAssignRow(a));
     $('task-dialog').showModal();
   },
@@ -487,8 +496,9 @@ const UI = {
     const f = e.target;
     const data = {
       title: f.title.value.trim(), description: f.description.value.trim(), type: f.type.value, priority: f.priority.value, status: f.status.value,
-      assignments: [...$('assign-list').children].map(r => ({ area: r.children[0].value, assignee: r.children[1].value.trim() })),
-      dueDate: f.dueDate.value || null
+      assignments: [...$('assign-list').children].map(r => ({ area: r.children[0].value, assignee: r.children[1].value })),
+      dueDate: f.dueDate.value || null,
+      endDate: f.endDate.value || null
     };
     const errs = Validator.task(data);
     if (errs.length) return this.toast(errs[0], true);
