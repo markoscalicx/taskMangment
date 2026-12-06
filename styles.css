@@ -69,6 +69,8 @@ td input,td select,td textarea{padding:4px 6px;font-size:13px}
 .chk-col{width:34px;text-align:center}
 .chk-col input[type="checkbox"]{width:auto;cursor:pointer;accent-color:var(--primary)}
 .inline-sel{width:auto;min-width:94px;padding:4px 6px;font-size:12px;border-radius:6px}
+.inline-sel.status-sel{font-weight:600;border-color:transparent;border-radius:99px;padding:4px 10px}
+.inline-sel option{background:var(--card);color:var(--text);font-weight:400}
 .inline-date{width:auto;min-width:118px;padding:4px 6px;font-size:12px}
 .empty{padding:32px;text-align:center;color:var(--muted)}
 .banner.error{background:var(--err-bg);color:var(--err-text);padding:10px 14px;border-radius:6px;margin:8px 0;white-space:pre-wrap}

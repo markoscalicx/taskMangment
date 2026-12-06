@@ -547,7 +547,7 @@ const UI = {
         <td class="title-col"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ''}</td>
         <td><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
         <td><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
-        <td><select class="inline-sel" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td><select class="inline-sel status-sel s-${t.status}" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
         <td>${devsCell}</td><td>${areaCell}</td>
         <td><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ''}"></td>
         <td><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ''}"></td>
