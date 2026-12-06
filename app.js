@@ -646,15 +646,16 @@ const UI = {
         ? `<select class="inline-sel" data-inline="area" data-i="${idx}">${selOpt(ENUMS.area, t.assignments[0].area)}</select>`
         : (t.assignments.length ? [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') : '—');
       return `<tr>
-        <td class="chk-col"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
-        <td class="title-col"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ''}</td>
-        <td><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
-        <td><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
-        <td><select class="inline-sel status-sel s-${t.status}" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
-        <td>${devsCell}</td><td>${areaCell}</td>
-        <td><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ''}"></td>
-        <td><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ''}"></td>
-        <td class="act-col"><button class="btn small" data-act="edit" data-i="${idx}">Edit</button><button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
+        <td class="chk-col" data-label="Select"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
+        <td class="title-col" data-label="Task"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ''}</td>
+        <td data-label="Type"><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
+        <td data-label="Priority"><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
+        <td data-label="Status"><select class="inline-sel status-sel s-${t.status}" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td data-label="Assigned to">${devsCell}</td>
+        <td data-label="Area">${areaCell}</td>
+        <td data-label="Start Date"><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ''}"></td>
+        <td data-label="Due Date"><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ''}"></td>
+        <td class="act-col" data-label="Actions"><button class="btn small" data-act="edit" data-i="${idx}">Edit</button><button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
     }).join('');
     this.renderBulkBar(rows);
     const empty = $('empty');
@@ -784,16 +785,16 @@ const UI = {
         <select data-assign-dev="${i}" data-ai="${ai}">${selOpt(ENUMS.assignee, a.assignee)}</select>
         <button type="button" class="btn small" data-rm-assign="${i}" data-ai="${ai}" title="Remove assignment">✕</button>
       </div>`).join('');
-      return `<tr><td>${i + 1}</td>
-        <td><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
-        <td><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
-        <td><select data-i="${i}" data-k="type">${selOpt(ENUMS.type, t.type)}</select></td>
-        <td><select data-i="${i}" data-k="priority">${selOpt(ENUMS.priority, t.priority)}</select></td>
-        <td><select data-i="${i}" data-k="status">${selOpt(ENUMS.status, t.status)}</select></td>
-        <td><div class="preview-assigns">${assigns}<button type="button" class="btn small" data-add-assign="${i}">+ Assign</button></div></td>
-        <td><input type="date" data-i="${i}" data-k="startDate" value="${t.startDate || ''}"></td>
-        <td><input type="date" data-i="${i}" data-k="dueDate" value="${t.dueDate || ''}"></td>
-        <td><button class="btn small danger" data-rm="${i}">Remove</button></td></tr>`;
+      return `<tr><td data-label="#">${i + 1}</td>
+        <td data-label="Title"><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
+        <td data-label="Description"><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
+        <td data-label="Type"><select data-i="${i}" data-k="type">${selOpt(ENUMS.type, t.type)}</select></td>
+        <td data-label="Priority"><select data-i="${i}" data-k="priority">${selOpt(ENUMS.priority, t.priority)}</select></td>
+        <td data-label="Status"><select data-i="${i}" data-k="status">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td data-label="Assignments"><div class="preview-assigns">${assigns}<button type="button" class="btn small" data-add-assign="${i}">+ Assign</button></div></td>
+        <td data-label="Start Date"><input type="date" data-i="${i}" data-k="startDate" value="${t.startDate || ''}"></td>
+        <td data-label="Due Date"><input type="date" data-i="${i}" data-k="dueDate" value="${t.dueDate || ''}"></td>
+        <td data-label="Actions"><button class="btn small danger" data-rm="${i}">Remove</button></td></tr>`;
     }).join('');
   },
   async importAll() {
