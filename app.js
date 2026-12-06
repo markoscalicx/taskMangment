@@ -89,11 +89,11 @@ const ScalicxAPI = {
     } catch { /* ignore non-task entries */ }
     return null;
   },
-  async listPage(page = 1, limit = 10) {
+  async listPage(page = 1, limit = 10, filter = []) {
     const res = await this.request('/scalicx', {
       method: 'POST',
       query: { user_type_id: SCALICX_CONFIG.userTypeId, page_no: page, limit },
-      body: {}
+      body: filter.length ? { filter } : {}
     });
     const rows = Array.isArray(res && res.data) ? res.data : [];
     const items = rows.map(item => this.parseItem(item)).filter(Boolean);
@@ -191,7 +191,13 @@ const Tasks = {
       const { items, total } = await ScalicxAPI.listPage(page, limit);
       this.list = items;
       this.total = total;
-    } else {
+      return;
+    }
+    try {
+      const { items, total } = await ScalicxAPI.listPage(page, limit, Filters.toBackend());
+      this.list = items;
+      this.total = total;
+    } catch {
       const all = await ScalicxAPI.listAll();
       const filtered = Filters.apply(all);
       this.total = filtered.length;
@@ -228,6 +234,19 @@ const Tasks = {
 const Filters = {
   state: { q: '', status: '', priority: '', type: '', area: '', dev: '', from: '', to: '' },
   isActive() { return Object.values(this.state).some(v => v !== ''); },
+  toBackend() {
+    const f = this.state, out = [];
+    const add = val => out.push({ name: 'name', operation: 'like', value: `%${val}%` });
+    if (f.q.trim()) add(f.q.trim());
+    if (f.status) add(`"status": "${f.status}"`);
+    if (f.priority) add(`"priority": "${f.priority}"`);
+    if (f.type) add(`"type": "${f.type}"`);
+    if (f.area) add(`"area": "${f.area}"`);
+    if (f.dev) add(f.dev);
+    if (f.from) add(f.from);
+    if (f.to) add(f.to);
+    return out;
+  },
   reset() { Object.keys(this.state).forEach(k => this.state[k] = ''); },
   apply(list) {
     const f = this.state, q = f.q.trim().toLowerCase();
