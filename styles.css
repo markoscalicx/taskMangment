@@ -78,6 +78,11 @@ td input,td select,td textarea{padding:4px 6px;font-size:13px}
 .preview-assigns{display:flex;flex-direction:column;gap:4px;min-width:220px}
 .preview-arow{display:flex;gap:4px;align-items:center}
 .preview-arow select{width:auto;min-width:95px}
+#ai-preview-wrap table{min-width:1200px}
+#ai-preview-wrap input[data-k="title"]{min-width:180px}
+#ai-preview-wrap textarea[data-k="description"]{min-width:220px}
+#ai-preview-wrap input[type="date"]{min-width:130px;width:auto}
+#ai-preview-wrap select[data-k]{min-width:105px;width:auto}
 .empty{padding:32px;text-align:center;color:var(--muted)}
 .banner.error{background:var(--err-bg);color:var(--err-text);padding:10px 14px;border-radius:6px;margin:8px 0;white-space:pre-wrap}
 dialog{border:1px solid var(--line);border-radius:10px;padding:20px;width:min(560px,94vw);background:var(--card);color:var(--text);box-shadow:0 10px 40px rgba(0,0,0,.35)}
