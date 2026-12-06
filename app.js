@@ -67,34 +67,46 @@ const ScalicxAPI = {
     }
     return data;
   },
+  parseItem(item) {
+    try {
+      const parsed = typeof item.name === 'string' ? JSON.parse(item.name) : item.name;
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.startDate === undefined) parsed.startDate = null;
+        if (parsed.endDate !== undefined) {
+          if (!parsed.dueDate) parsed.dueDate = parsed.endDate;
+          delete parsed.endDate;
+        }
+        if (Array.isArray(parsed.assignments)) {
+          parsed.assignments.forEach(a => {
+            if (a && a.assignee === 'Marco Sobhy') a.assignee = 'Marko Sobhy';
+          });
+        }
+      }
+      if (Validator.task(parsed, false).length === 0) {
+        TaskIds.set(parsed, item.id);
+        return parsed;
+      }
+    } catch { /* ignore non-task entries */ }
+    return null;
+  },
+  async listPage(page = 1, limit = 10) {
+    const res = await this.request('/scalicx', {
+      method: 'POST',
+      query: { user_type_id: SCALICX_CONFIG.userTypeId, page_no: page, limit },
+      body: {}
+    });
+    const rows = Array.isArray(res && res.data) ? res.data : [];
+    const items = rows.map(item => this.parseItem(item)).filter(Boolean);
+    const total = typeof (res && res.len) === 'number' ? res.len : items.length;
+    return { items, total };
+  },
   async listAll() {
     const out = [];
     let page = 1;
     while (true) {
-      const res = await this.request('/scalicx', {
-        method: 'POST',
-        query: { user_type_id: SCALICX_CONFIG.userTypeId, page_no: page, limit: SCALICX_CONFIG.pageSize },
-        body: {}
-      });
-      const rows = Array.isArray(res && res.data) ? res.data : [];
-      for (const item of rows) {
-        try {
-          const parsed = typeof item.name === 'string' ? JSON.parse(item.name) : item.name;
-          if (parsed && typeof parsed === 'object') {
-            if (parsed.startDate === undefined) parsed.startDate = null;
-            if (parsed.endDate !== undefined) {
-              if (!parsed.dueDate) parsed.dueDate = parsed.endDate;
-              delete parsed.endDate;
-            }
-          }
-          if (Validator.task(parsed).length === 0) {
-            TaskIds.set(parsed, item.id);
-            out.push(parsed);
-          }
-        } catch { /* ignore non-task entries */ }
-      }
-      const total = typeof (res && res.len) === 'number' ? res.len : out.length;
-      if (rows.length < SCALICX_CONFIG.pageSize || page * SCALICX_CONFIG.pageSize >= total) break;
+      const { items, total } = await this.listPage(page, SCALICX_CONFIG.pageSize);
+      out.push(...items);
+      if (items.length < SCALICX_CONFIG.pageSize || page * SCALICX_CONFIG.pageSize >= total) break;
       page++;
     }
     return out;
@@ -130,7 +142,7 @@ const ScalicxAPI = {
 
 /* ========== JSON validation ========== */
 const Validator = {
-  task(t) {
+  task(t, strictAssignee = true) {
     const e = [];
     if (!t || typeof t !== 'object' || Array.isArray(t)) return ['not an object'];
     const keys = Object.keys(t);
@@ -140,7 +152,10 @@ const Validator = {
     for (const k of ['type', 'priority', 'status']) if (!ENUMS[k].includes(t[k])) e.push(`${k} has invalid value "${t[k]}"`);
     if (!Array.isArray(t.assignments)) e.push('assignments must be an array');
     else t.assignments.forEach(a => {
-      if (!a || Object.keys(a).sort().join() !== 'area,assignee' || !ENUMS.area.includes(a.area) || !ENUMS.assignee.includes(a.assignee)) {
+      const validAssignee = strictAssignee
+        ? ENUMS.assignee.includes(a && a.assignee)
+        : (typeof (a && a.assignee) === 'string' && a.assignee.trim().length > 0);
+      if (!a || Object.keys(a).sort().join() !== 'area,assignee' || !ENUMS.area.includes(a.area) || !validAssignee) {
         e.push('invalid assignment (assignee must be one of: ' + ENUMS.assignee.join(', ') + ')');
       }
     });
@@ -170,12 +185,23 @@ const Validator = {
 /* ========== Task CRUD ========== */
 const Tasks = {
   list: [],
-  async load() { this.list = await ScalicxAPI.listAll(); },
-  async add(t) { await ScalicxAPI.create(t); this.list.push(t); },
+  total: 0,
+  async load(page = 1, limit = 10) {
+    if (!Filters.isActive()) {
+      const { items, total } = await ScalicxAPI.listPage(page, limit);
+      this.list = items;
+      this.total = total;
+    } else {
+      const all = await ScalicxAPI.listAll();
+      const filtered = Filters.apply(all);
+      this.total = filtered.length;
+      this.list = filtered.slice((page - 1) * limit, page * limit);
+    }
+  },
+  async add(t) { await ScalicxAPI.create(t); },
   async addMany(ts) {
     const results = await Promise.allSettled(ts.map(async t => { await ScalicxAPI.create(t); return t; }));
     const created = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-    if (created.length) this.list.push(...created);
     const failed = results.filter(r => r.status === 'rejected');
     if (failed.length) throw new Error(`Imported ${created.length} of ${ts.length} tasks; ${failed.length} failed.`);
   },
@@ -191,16 +217,17 @@ const Tasks = {
     if (fail) throw new Error(`Updated ${ok} of ${results.length} tasks; ${fail} failed.`);
     return ok;
   },
-  async remove(t) { await ScalicxAPI.remove(t); this.list.splice(this.list.indexOf(t), 1); },
+  async remove(t) { await ScalicxAPI.remove(t); },
   stats() {
     const c = s => this.list.filter(t => t.status === s).length;
-    return { total: this.list.length, backlog: c('backlog'), in_progress: c('in_progress'), done: c('done'), blocked: c('blocked') };
+    return { total: this.total, backlog: c('backlog'), in_progress: c('in_progress'), done: c('done'), blocked: c('blocked') };
   }
 };
 
 /* ========== Filtering & search ========== */
 const Filters = {
   state: { q: '', status: '', priority: '', type: '', area: '', dev: '', from: '', to: '' },
+  isActive() { return Object.values(this.state).some(v => v !== ''); },
   reset() { Object.keys(this.state).forEach(k => this.state[k] = ''); },
   apply(list) {
     const f = this.state, q = f.q.trim().toLowerCase();
@@ -215,7 +242,7 @@ const Filters = {
       (!f.to || (t.dueDate && t.dueDate <= f.to))
     );
   },
-  developers() { return [...new Set(Tasks.list.flatMap(t => t.assignments.map(a => a.assignee)))].sort((a, b) => a.localeCompare(b)); }
+  developers() { return [...new Set([...ENUMS.assignee, ...Tasks.list.flatMap(t => t.assignments.map(a => a.assignee))])].sort((a, b) => a.localeCompare(b)); }
 };
 
 /* ========== Bulk JSON Parser (no AI endpoint required) ========== */
@@ -421,7 +448,7 @@ const Exporter = {
 
 /* ========== UI ========== */
 const UI = {
-  editing: null, pending: [], titles: [], loading: true, selected: new Set(),
+  editing: null, pending: [], titles: [], loading: true, selected: new Set(), page: 1, limit: 10, _searchTimer: null,
   toast(msg, err) {
     const t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' error' : ''); t.hidden = false;
     clearTimeout(this._t); this._t = setTimeout(() => t.hidden = true, 3500);
@@ -445,8 +472,20 @@ const UI = {
     document.querySelector('#task-form [name=priority]').value = 'medium';
 
     const map = { 'f-search': 'q', 'f-status': 'status', 'f-priority': 'priority', 'f-type': 'type', 'f-area': 'area', 'f-dev': 'dev', 'f-from': 'from', 'f-to': 'to' };
-    Object.entries(map).forEach(([id, k]) => $(id).addEventListener('input', e => { Filters.state[k] = e.target.value; this.render(); }));
-    $('f-clear').onclick = () => { Filters.reset(); Object.keys(map).forEach(id => $(id).value = ''); this.render(); };
+    Object.entries(map).forEach(([id, k]) => $(id).addEventListener('input', e => {
+      Filters.state[k] = e.target.value;
+      this.page = 1;
+      if (id === 'f-search') {
+        clearTimeout(this._searchTimer);
+        this._searchTimer = setTimeout(() => this.reload(), 250);
+      } else {
+        this.reload();
+      }
+    }));
+    $('f-clear').onclick = () => { Filters.reset(); Object.keys(map).forEach(id => $(id).value = ''); this.page = 1; this.reload(); };
+    $('p-limit').onchange = e => { this.limit = +e.target.value || 10; this.page = 1; this.reload(); };
+    $('p-prev').onclick = () => { if (this.page > 1) { this.page--; this.reload(); } };
+    $('p-next').onclick = () => { const pages = Math.max(1, Math.ceil(Tasks.total / this.limit)); if (this.page < pages) { this.page++; this.reload(); } };
 
     document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
       document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
@@ -502,8 +541,16 @@ const UI = {
     };
     $('bulk-clear').onclick = () => { this.selected.clear(); this.render(); };
     $('bulk-apply').onclick = () => this.applyBulkUpdate();
-    $('export-filtered').onclick = () => Exporter.run(Filters.apply(Tasks.list), 'filtered');
-    $('export-all').onclick = () => Exporter.run(Tasks.list, 'all');
+    $('export-filtered').onclick = async () => {
+      try {
+        const all = await ScalicxAPI.listAll();
+        Exporter.run(Filters.isActive() ? Filters.apply(all) : all, 'filtered');
+      } catch (err) { this.toast(err.message, true); }
+    };
+    $('export-all').onclick = async () => {
+      try { Exporter.run(await ScalicxAPI.listAll(), 'all'); }
+      catch (err) { this.toast(err.message, true); }
+    };
 
     $('ai-example').onclick = () => {
       $('ai-input').value = $('view-ai').querySelector('.example-code').textContent;
@@ -518,8 +565,19 @@ const UI = {
       this.pending.splice(+b.dataset.rm, 1); this.renderPreview();
     });
 
+    await this.reload();
+  },
+  async reload() {
+    this.loading = true;
     this.render();
-    try { await Tasks.load(); }
+    try {
+      await Tasks.load(this.page, this.limit);
+      const pages = Math.max(1, Math.ceil(Tasks.total / this.limit));
+      if (this.page > pages) {
+        this.page = pages;
+        await Tasks.load(this.page, this.limit);
+      }
+    }
     catch (err) { this.toast(err.message, true); }
     finally { this.loading = false; this.render(); }
   },
@@ -530,8 +588,12 @@ const UI = {
     const cur = Filters.state.dev;
     $('f-dev').innerHTML = '<option value="">All developers</option>' + Filters.developers().map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('');
     $('f-dev').value = cur;
-    const rows = Filters.apply(Tasks.list);
-    $('count').textContent = `${rows.length} of ${Tasks.list.length} tasks`;
+    const rows = Tasks.list;
+    const pages = Math.max(1, Math.ceil(Tasks.total / this.limit));
+    $('count').textContent = `Showing ${rows.length} of ${Tasks.total} tasks`;
+    $('pager-info').textContent = `Page ${this.page} of ${pages} (${Tasks.total} total)`;
+    $('p-prev').disabled = this.loading || this.page <= 1;
+    $('p-next').disabled = this.loading || this.page >= pages;
     const selOpt = (vals, cur, first) => this.opts(vals, first).replace(`value="${cur}"`, `value="${cur}" selected`);
     $('rows').innerHTML = rows.map(t => {
       const idx = Tasks.list.indexOf(t);
@@ -558,9 +620,9 @@ const UI = {
     empty.hidden = rows.length > 0;
     empty.textContent = this.loading
       ? 'Loading tasks from Scalicx…'
-      : (Tasks.list.length ? 'No tasks match the current filters.' : 'No tasks yet. Create one or use the Bulk Task Generator.');
+      : (Filters.isActive() ? 'No tasks match the current filters.' : 'No tasks yet. Create one or use the Bulk Task Generator.');
   },
-  renderBulkBar(visible = Filters.apply(Tasks.list)) {
+  renderBulkBar(visible = Tasks.list) {
     for (const t of [...this.selected]) if (!Tasks.list.includes(t)) this.selected.delete(t);
     const n = this.selected.size;
     $('bulk-bar').hidden = n === 0;
@@ -637,7 +699,7 @@ const UI = {
     try {
       if (this.editing) await Tasks.update(this.editing, data);
       else await Tasks.add(data);
-      $('task-dialog').close(); this.render();
+      $('task-dialog').close(); await this.reload();
       this.toast(this.editing ? 'Task updated' : 'Task created');
     } catch (err) { this.toast(err.message, true); }
     finally { saveBtn.disabled = false; }
@@ -651,7 +713,7 @@ const UI = {
       yes.disabled = true;
       try {
         await Tasks.remove(t);
-        d.close(); this.render(); this.toast('Task deleted');
+        d.close(); await this.reload(); this.toast('Task deleted');
       } catch (err) { this.toast(err.message, true); }
       finally { yes.disabled = false; }
     };
@@ -689,7 +751,7 @@ const UI = {
     const n = this.pending.length;
     try {
       await Tasks.addMany(this.pending.map(t => ({ ...t, title: t.title.trim(), description: t.description.trim() })));
-      this.clearPreview(); $('ai-input').value = ''; this.render(); this.toast(`Imported ${n} tasks`);
+      this.clearPreview(); $('ai-input').value = ''; this.page = 1; await this.reload(); this.toast(`Imported ${n} tasks`);
     } catch (err) {
       this.render(); this.toast(err.message, true);
     } finally { btn.disabled = false; }

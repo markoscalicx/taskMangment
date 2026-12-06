@@ -60,6 +60,21 @@
     </table>
     <div id="empty" class="empty" hidden></div>
   </div>
+
+  <div id="pager" class="pager">
+    <span id="pager-info" class="muted"></span>
+    <span class="spacer"></span>
+    <label class="inline-row">Per page
+      <select id="p-limit">
+        <option value="10" selected>10</option>
+        <option value="20">20</option>
+        <option value="50">50</option>
+        <option value="100">100</option>
+      </select>
+    </label>
+    <button id="p-prev" class="btn small" type="button">← Prev</button>
+    <button id="p-next" class="btn small" type="button">Next →</button>
+  </div>
 </section>
 
 <section id="view-ai" hidden>
