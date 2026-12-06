@@ -40,9 +40,22 @@
     <button id="new-task" class="btn primary">+ New Task</button>
   </div>
 
+  <div id="bulk-bar" class="bulk-bar" hidden>
+    <strong id="bulk-count">0 selected</strong>
+    <select id="b-status" title="Bulk Status"></select>
+    <select id="b-priority" title="Bulk Priority"></select>
+    <select id="b-type" title="Bulk Type"></select>
+    <select id="b-area" title="Bulk Area"></select>
+    <select id="b-assignee" title="Bulk Assign To"></select>
+    <label class="inline">Start Date <input id="b-start" type="date"></label>
+    <label class="inline">Due Date <input id="b-due" type="date"></label>
+    <button id="bulk-apply" class="btn primary small" type="button">Apply Bulk Update</button>
+    <button id="bulk-clear" class="btn small" type="button">Clear</button>
+  </div>
+
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Assigned Developers</th><th>Areas</th><th>Start Date</th><th>Due Date</th><th>Actions</th></tr></thead>
+      <thead><tr><th class="chk-col"><input id="sel-all" type="checkbox" title="Select all visible"></th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Assigned Developers</th><th>Areas</th><th>Start Date</th><th>Due Date</th><th>Actions</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="empty" class="empty" hidden></div>

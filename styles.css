@@ -11,6 +11,7 @@
   color-scheme:dark
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);transition:background .15s ease,color .15s ease}
 .top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line)}
 .nav-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -57,6 +58,13 @@ td input,td select,td textarea{padding:4px 6px;font-size:13px}
 .example-box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0}
 .example-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:13px}
 .example-code{margin:0;padding:8px 10px;border-radius:6px;background:var(--code-bg);border:1px solid var(--line);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);white-space:pre-wrap}
+.bulk-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;background:var(--card);border:1px solid var(--primary);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.bulk-bar strong{align-self:center;margin-right:4px;white-space:nowrap}
+.bulk-bar select,.bulk-bar input{width:auto;min-width:130px;padding:5px 8px;font-size:13px}
+.chk-col{width:34px;text-align:center}
+.chk-col input[type="checkbox"]{width:auto;cursor:pointer;accent-color:var(--primary)}
+.inline-sel{width:auto;min-width:110px;padding:3px 6px;font-size:12px;border-radius:6px}
+.inline-date{width:auto;min-width:125px;padding:3px 6px;font-size:12px}
 .empty{padding:32px;text-align:center;color:var(--muted)}
 .banner.error{background:var(--err-bg);color:var(--err-text);padding:10px 14px;border-radius:6px;margin:8px 0;white-space:pre-wrap}
 dialog{border:1px solid var(--line);border-radius:10px;padding:20px;width:min(560px,94vw);background:var(--card);color:var(--text);box-shadow:0 10px 40px rgba(0,0,0,.35)}

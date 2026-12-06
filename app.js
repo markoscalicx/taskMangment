@@ -140,7 +140,9 @@ const Validator = {
     for (const k of ['type', 'priority', 'status']) if (!ENUMS[k].includes(t[k])) e.push(`${k} has invalid value "${t[k]}"`);
     if (!Array.isArray(t.assignments)) e.push('assignments must be an array');
     else t.assignments.forEach(a => {
-      if (!a || Object.keys(a).sort().join() !== 'area,assignee' || !ENUMS.area.includes(a.area) || typeof a.assignee !== 'string' || !a.assignee.trim()) e.push('invalid assignment');
+      if (!a || Object.keys(a).sort().join() !== 'area,assignee' || !ENUMS.area.includes(a.area) || !ENUMS.assignee.includes(a.assignee)) {
+        e.push('invalid assignment (assignee must be one of: ' + ENUMS.assignee.join(', ') + ')');
+      }
     });
     for (const dk of ['startDate', 'dueDate']) {
       if (t[dk] !== null && !(typeof t[dk] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t[dk]) && !isNaN(Date.parse(t[dk])))) e.push(`${dk} must be YYYY-MM-DD or null`);
@@ -178,6 +180,17 @@ const Tasks = {
     if (failed.length) throw new Error(`Imported ${created.length} of ${ts.length} tasks; ${failed.length} failed.`);
   },
   async update(t, data) { await ScalicxAPI.update(t, data); Object.assign(t, data); },
+  async updateMany(list, buildPatch) {
+    const results = await Promise.allSettled(list.map(async t => {
+      const next = buildPatch(t);
+      await ScalicxAPI.update(t, next);
+      Object.assign(t, next);
+    }));
+    const ok = results.filter(r => r.status === 'fulfilled').length;
+    const fail = results.length - ok;
+    if (fail) throw new Error(`Updated ${ok} of ${results.length} tasks; ${fail} failed.`);
+    return ok;
+  },
   async remove(t) { await ScalicxAPI.remove(t); this.list.splice(this.list.indexOf(t), 1); },
   stats() {
     const c = s => this.list.filter(t => t.status === s).length;
@@ -408,7 +421,7 @@ const Exporter = {
 
 /* ========== UI ========== */
 const UI = {
-  editing: null, pending: [], titles: [], loading: true,
+  editing: null, pending: [], titles: [], loading: true, selected: new Set(),
   toast(msg, err) {
     const t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' error' : ''); t.hidden = false;
     clearTimeout(this._t); this._t = setTimeout(() => t.hidden = true, 3500);
@@ -423,6 +436,11 @@ const UI = {
     $('f-priority').innerHTML = this.opts(ENUMS.priority, 'All priorities');
     $('f-type').innerHTML = this.opts(ENUMS.type, 'All types');
     $('f-area').innerHTML = this.opts(ENUMS.area, 'All areas');
+    $('b-status').innerHTML = this.opts(ENUMS.status, 'Status: Keep');
+    $('b-priority').innerHTML = this.opts(ENUMS.priority, 'Priority: Keep');
+    $('b-type').innerHTML = this.opts(ENUMS.type, 'Type: Keep');
+    $('b-area').innerHTML = this.opts(ENUMS.area, 'Area: Keep');
+    $('b-assignee').innerHTML = this.opts(ENUMS.assignee, 'Assign to: Keep');
     for (const k of ['type', 'priority', 'status']) document.querySelector(`#task-form [name=${k}]`).innerHTML = this.opts(ENUMS[k]);
     document.querySelector('#task-form [name=priority]').value = 'medium';
 
@@ -444,6 +462,44 @@ const UI = {
       const t = Tasks.list[+b.dataset.i];
       if (b.dataset.act === 'edit') this.openForm(t); else this.confirmDelete(t);
     };
+    $('rows').onchange = async e => {
+      const el = e.target;
+      if (el.classList.contains('row-chk')) {
+        const t = Tasks.list[+el.dataset.i];
+        if (el.checked) this.selected.add(t); else this.selected.delete(t);
+        this.renderBulkBar();
+        return;
+      }
+      const field = el.dataset.inline;
+      if (!field) return;
+      const t = Tasks.list[+el.dataset.i];
+      const next = { ...t, assignments: t.assignments.map(a => ({ ...a })) };
+      if (field === 'assignee') {
+        next.assignments = el.value ? [{ area: next.assignments[0]?.area || 'frontend', assignee: el.value }] : [];
+      } else if (field === 'area') {
+        if (next.assignments.length) next.assignments[0].area = el.value;
+      } else if (field === 'startDate' || field === 'dueDate') {
+        next[field] = el.value || null;
+      } else {
+        next[field] = el.value;
+      }
+      el.disabled = true;
+      try {
+        await Tasks.update(t, next);
+        this.render();
+        this.toast('Task updated');
+      } catch (err) {
+        this.render();
+        this.toast(err.message, true);
+      }
+    };
+    $('sel-all').onchange = e => {
+      const visible = Filters.apply(Tasks.list);
+      visible.forEach(t => { if (e.target.checked) this.selected.add(t); else this.selected.delete(t); });
+      this.render();
+    };
+    $('bulk-clear').onclick = () => { this.selected.clear(); this.render(); };
+    $('bulk-apply').onclick = () => this.applyBulkUpdate();
     $('export-filtered').onclick = () => Exporter.run(Filters.apply(Tasks.list), 'filtered');
     $('export-all').onclick = () => Exporter.run(Tasks.list, 'all');
 
@@ -474,30 +530,83 @@ const UI = {
     $('f-dev').value = cur;
     const rows = Filters.apply(Tasks.list);
     $('count').textContent = `${rows.length} of ${Tasks.list.length} tasks`;
+    const selOpt = (vals, cur, first) => this.opts(vals, first).replace(`value="${cur}"`, `value="${cur}" selected`);
     $('rows').innerHTML = rows.map(t => {
-      const devs = [...new Set(t.assignments.map(a => a.assignee))].join(', ') || '—';
-      const areas = [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') || '—';
-      return `<tr><td><strong>${esc(t.title)}</strong><div class="desc">${esc(t.description)}</div></td>
-        <td>${label(t.type)}</td><td>${this.badge('p', t.priority)}</td><td>${this.badge('s', t.status)}</td>
-        <td>${esc(devs)}</td><td>${areas}</td><td>${t.startDate || '—'}</td><td>${t.dueDate || '—'}</td>
-        <td><button class="btn small" data-act="edit" data-i="${Tasks.list.indexOf(t)}">Edit</button>
-        <button class="btn small danger" data-act="del" data-i="${Tasks.list.indexOf(t)}">Delete</button></td></tr>`;
+      const idx = Tasks.list.indexOf(t);
+      const checked = this.selected.has(t) ? 'checked' : '';
+      const devsCell = t.assignments.length <= 1
+        ? `<select class="inline-sel" data-inline="assignee" data-i="${idx}">${selOpt(ENUMS.assignee, t.assignments[0]?.assignee || '', 'Unassigned')}</select>`
+        : esc([...new Set(t.assignments.map(a => a.assignee))].join(', '));
+      const areaCell = t.assignments.length === 1
+        ? `<select class="inline-sel" data-inline="area" data-i="${idx}">${selOpt(ENUMS.area, t.assignments[0].area)}</select>`
+        : (t.assignments.length ? [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') : '—');
+      return `<tr>
+        <td class="chk-col"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
+        <td><strong>${esc(t.title)}</strong><div class="desc">${esc(t.description)}</div></td>
+        <td><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
+        <td><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
+        <td><select class="inline-sel" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td>${devsCell}</td><td>${areaCell}</td>
+        <td><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ''}"></td>
+        <td><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ''}"></td>
+        <td><button class="btn small" data-act="edit" data-i="${idx}">Edit</button>
+        <button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
     }).join('');
+    this.renderBulkBar(rows);
     const empty = $('empty');
     empty.hidden = rows.length > 0;
     empty.textContent = this.loading
       ? 'Loading tasks from Scalicx…'
-      : (Tasks.list.length ? 'No tasks match the current filters.' : 'No tasks yet. Create one or use the AI Bulk Task Generator.');
+      : (Tasks.list.length ? 'No tasks match the current filters.' : 'No tasks yet. Create one or use the Bulk Task Generator.');
+  },
+  renderBulkBar(visible = Filters.apply(Tasks.list)) {
+    for (const t of [...this.selected]) if (!Tasks.list.includes(t)) this.selected.delete(t);
+    const n = this.selected.size;
+    $('bulk-bar').hidden = n === 0;
+    $('bulk-count').textContent = `${n} selected`;
+    $('sel-all').checked = visible.length > 0 && visible.every(t => this.selected.has(t));
+  },
+  async applyBulkUpdate() {
+    const list = [...this.selected];
+    if (!list.length) return;
+    const status = $('b-status').value, priority = $('b-priority').value, type = $('b-type').value;
+    const area = $('b-area').value, assignee = $('b-assignee').value;
+    const startDate = $('b-start').value, dueDate = $('b-due').value;
+    if (!status && !priority && !type && !area && !assignee && !startDate && !dueDate) {
+      return this.toast('Choose at least one field to update.', true);
+    }
+    const btn = $('bulk-apply'); btn.disabled = true;
+    try {
+      const count = await Tasks.updateMany(list, t => {
+        const next = { ...t, assignments: t.assignments.map(a => ({ ...a })) };
+        if (status) next.status = status;
+        if (priority) next.priority = priority;
+        if (type) next.type = type;
+        if (startDate) next.startDate = startDate;
+        if (dueDate) next.dueDate = dueDate;
+        if (assignee || area) {
+          if (assignee) {
+            next.assignments = [{ area: area || next.assignments[0]?.area || 'frontend', assignee }];
+          } else if (area && next.assignments.length) {
+            next.assignments = next.assignments.map(a => ({ ...a, area }));
+          }
+        }
+        return next;
+      });
+      ['b-status', 'b-priority', 'b-type', 'b-area', 'b-assignee', 'b-start', 'b-due'].forEach(id => $(id).value = '');
+      this.selected.clear();
+      this.render();
+      this.toast(`Updated ${count} task(s)`);
+    } catch (err) {
+      this.render();
+      this.toast(err.message, true);
+    } finally { btn.disabled = false; }
   },
   addAssignRow(a = { area: 'frontend', assignee: ENUMS.assignee[0] }) {
     const d = document.createElement('div'); d.className = 'arow';
     d.innerHTML = `<select>${this.opts(ENUMS.area)}</select><select>${this.opts(ENUMS.assignee)}</select><button type="button" class="btn small">✕</button>`;
     d.children[0].value = a.area;
-    if (!ENUMS.assignee.includes(a.assignee)) {
-      const opt = document.createElement('option'); opt.value = a.assignee; opt.textContent = a.assignee;
-      d.children[1].appendChild(opt);
-    }
-    d.children[1].value = a.assignee;
+    d.children[1].value = ENUMS.assignee.includes(a.assignee) ? a.assignee : ENUMS.assignee[0];
     d.children[2].onclick = () => d.remove();
     $('assign-list').appendChild(d);
   },
