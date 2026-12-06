@@ -458,6 +458,8 @@ const UI = {
     $('add-assign').onclick = () => this.addAssignRow();
     $('task-form').onsubmit = e => this.submitForm(e);
     $('rows').onclick = e => {
+      const desc = e.target.closest('.desc');
+      if (desc) { desc.classList.toggle('expanded'); return; }
       const b = e.target.closest('button'); if (!b) return;
       const t = Tasks.list[+b.dataset.i];
       if (b.dataset.act === 'edit') this.openForm(t); else this.confirmDelete(t);
@@ -542,15 +544,14 @@ const UI = {
         : (t.assignments.length ? [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') : '—');
       return `<tr>
         <td class="chk-col"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
-        <td><strong>${esc(t.title)}</strong><div class="desc">${esc(t.description)}</div></td>
+        <td class="title-col"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ''}</td>
         <td><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
         <td><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
         <td><select class="inline-sel" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
         <td>${devsCell}</td><td>${areaCell}</td>
         <td><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ''}"></td>
         <td><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ''}"></td>
-        <td><button class="btn small" data-act="edit" data-i="${idx}">Edit</button>
-        <button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
+        <td class="act-col"><button class="btn small" data-act="edit" data-i="${idx}">Edit</button><button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
     }).join('');
     this.renderBulkBar(rows);
     const empty = $('empty');
