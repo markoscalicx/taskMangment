@@ -578,10 +578,32 @@ const UI = {
     $('ai-generate').onclick = () => this.generate();
     $('ai-import').onclick = () => this.importAll();
     $('ai-discard').onclick = () => this.clearPreview();
-    $('ai-rows').addEventListener('input', e => { const el = e.target; if (el.dataset.k) this.pending[+el.dataset.i][el.dataset.k] = el.value; });
+    $('ai-rows').addEventListener('input', e => {
+      const el = e.target;
+      if (!el.dataset.k) return;
+      const k = el.dataset.k;
+      this.pending[+el.dataset.i][k] = (k === 'startDate' || k === 'dueDate') ? (el.value || null) : el.value;
+    });
+    $('ai-rows').addEventListener('change', e => {
+      const el = e.target;
+      if (el.dataset.assignArea !== undefined) {
+        this.pending[+el.dataset.assignArea].assignments[+el.dataset.ai].area = el.value;
+      } else if (el.dataset.assignDev !== undefined) {
+        this.pending[+el.dataset.assignDev].assignments[+el.dataset.ai].assignee = el.value;
+      }
+    });
     $('ai-rows').addEventListener('click', e => {
-      const b = e.target.closest('button[data-rm]'); if (!b) return;
-      this.pending.splice(+b.dataset.rm, 1); this.renderPreview();
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.rm !== undefined) {
+        this.pending.splice(+b.dataset.rm, 1);
+        this.renderPreview();
+      } else if (b.dataset.addAssign !== undefined) {
+        this.pending[+b.dataset.addAssign].assignments.push({ area: 'frontend', assignee: ENUMS.assignee[0] });
+        this.renderPreview();
+      } else if (b.dataset.rmAssign !== undefined) {
+        this.pending[+b.dataset.rmAssign].assignments.splice(+b.dataset.ai, 1);
+        this.renderPreview();
+      }
     });
 
     await this.reload();
@@ -755,13 +777,24 @@ const UI = {
   renderPreview() {
     const has = this.pending.length > 0;
     $('ai-preview-wrap').hidden = !has; $('ai-import').hidden = !has; $('ai-discard').hidden = !has;
-    $('ai-rows').innerHTML = this.pending.map((t, i) => `<tr><td>${i + 1}</td>
-      <td><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
-      <td><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
-      <td><select data-i="${i}" data-k="type">${this.opts(ENUMS.type).replace(`value="${t.type}"`, `value="${t.type}" selected`)}</select></td>
-      <td><select data-i="${i}" data-k="priority">${this.opts(ENUMS.priority).replace(`value="${t.priority}"`, `value="${t.priority}" selected`)}</select></td>
-      <td><select data-i="${i}" data-k="status">${this.opts(ENUMS.status).replace(`value="${t.status}"`, `value="${t.status}" selected`)}</select></td>
-      <td><button class="btn small danger" data-rm="${i}">Remove</button></td></tr>`).join('');
+    const selOpt = (vals, cur) => this.opts(vals).replace(`value="${cur}"`, `value="${cur}" selected`);
+    $('ai-rows').innerHTML = this.pending.map((t, i) => {
+      const assigns = (t.assignments || []).map((a, ai) => `<div class="preview-arow">
+        <select data-assign-area="${i}" data-ai="${ai}">${selOpt(ENUMS.area, a.area)}</select>
+        <select data-assign-dev="${i}" data-ai="${ai}">${selOpt(ENUMS.assignee, a.assignee)}</select>
+        <button type="button" class="btn small" data-rm-assign="${i}" data-ai="${ai}" title="Remove assignment">✕</button>
+      </div>`).join('');
+      return `<tr><td>${i + 1}</td>
+        <td><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
+        <td><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
+        <td><select data-i="${i}" data-k="type">${selOpt(ENUMS.type, t.type)}</select></td>
+        <td><select data-i="${i}" data-k="priority">${selOpt(ENUMS.priority, t.priority)}</select></td>
+        <td><select data-i="${i}" data-k="status">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td><div class="preview-assigns">${assigns}<button type="button" class="btn small" data-add-assign="${i}">+ Assign</button></div></td>
+        <td><input type="date" data-i="${i}" data-k="startDate" value="${t.startDate || ''}"></td>
+        <td><input type="date" data-i="${i}" data-k="dueDate" value="${t.dueDate || ''}"></td>
+        <td><button class="btn small danger" data-rm="${i}">Remove</button></td></tr>`;
+    }).join('');
   },
   async importAll() {
     const bad = this.pending.map((t, i) => Validator.task(t).length ? i + 1 : 0).filter(Boolean);
