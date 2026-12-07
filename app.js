@@ -7,7 +7,23 @@ const ENUMS = {
   area: ['frontend', 'backend', 'mobile'],
   assignee: ['Marko Sobhy', 'Hazem Ali Sheba', 'Mohamed Ahmed Ali']
 };
-const TASK_KEYS = ['title', 'description', 'type', 'priority', 'status', 'assignments', 'startDate', 'dueDate'];
+const TASK_KEYS = ['taskId', 'title', 'description', 'type', 'priority', 'status', 'assignments', 'startDate', 'dueDate'];
+const nextTaskId = (used = new Set()) => {
+  let max = ScalicxAPI.maxRecordId || 0;
+  for (const t of Tasks.list) {
+    if (t.taskId) used.add(t.taskId);
+    const m = /^TSK-(\d+)$/i.exec(t.taskId || '');
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  for (const id of used) {
+    const m = /^TSK-(\d+)$/i.exec(id);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  let candidate;
+  do { max++; candidate = 'TSK-' + String(max).padStart(4, '0'); } while (used.has(candidate));
+  used.add(candidate);
+  return candidate;
+};
 const label = v => v.replace('_', ' ').replace(/^./, c => c.toUpperCase());
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,6 +59,7 @@ const SCALICX_CONFIG = {
 const TaskIds = new WeakMap();
 
 const ScalicxAPI = {
+  maxRecordId: 0,
   async request(path, { method = 'GET', query = {}, body } = {}) {
     const url = new URL(SCALICX_CONFIG.baseUrl + path);
     Object.entries(query).forEach(([k, v]) => {
@@ -69,8 +86,10 @@ const ScalicxAPI = {
   },
   parseItem(item) {
     try {
+      if (typeof item.id === 'number' && item.id > this.maxRecordId) this.maxRecordId = item.id;
       const parsed = typeof item.name === 'string' ? JSON.parse(item.name) : item.name;
       if (parsed && typeof parsed === 'object') {
+        if (!parsed.taskId || typeof parsed.taskId !== 'string') parsed.taskId = 'TSK-' + String(item.id).padStart(4, '0');
         if (parsed.startDate === undefined) parsed.startDate = null;
         if (parsed.endDate !== undefined) {
           if (!parsed.dueDate) parsed.dueDate = parsed.endDate;
@@ -117,7 +136,10 @@ const ScalicxAPI = {
       query: { user_type_id: SCALICX_CONFIG.userTypeId, user_id: SCALICX_CONFIG.userId },
       body: { name: JSON.stringify(task) }
     });
-    if (res && res.scalicx_id != null) TaskIds.set(task, res.scalicx_id);
+    if (res && res.scalicx_id != null) {
+      TaskIds.set(task, res.scalicx_id);
+      if (res.scalicx_id > this.maxRecordId) this.maxRecordId = res.scalicx_id;
+    }
     return res;
   },
   async update(task, data) {
@@ -147,6 +169,7 @@ const Validator = {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return ['not an object'];
     const keys = Object.keys(t);
     if (keys.length !== TASK_KEYS.length || !TASK_KEYS.every(k => keys.includes(k))) e.push('fields must be exactly: ' + TASK_KEYS.join(', '));
+    if (typeof t.taskId !== 'string' || !t.taskId.trim()) e.push('taskId must be a non-empty string');
     if (typeof t.title !== 'string' || !t.title.trim()) e.push('title must be a non-empty string');
     if (typeof t.description !== 'string') e.push('description must be a string');
     for (const k of ['type', 'priority', 'status']) if (!ENUMS[k].includes(t[k])) e.push(`${k} has invalid value "${t[k]}"`);
@@ -186,22 +209,33 @@ const Validator = {
 const Tasks = {
   list: [],
   total: 0,
+  counts: { total: 0, backlog: 0, in_progress: 0, done: 0, blocked: 0 },
+  computeCounts(arr, total = arr.length) {
+    const c = s => arr.filter(t => t.status === s).length;
+    return { total, backlog: c('backlog'), in_progress: c('in_progress'), done: c('done'), blocked: c('blocked') };
+  },
   async load(page = 1, limit = 10) {
     if (!Filters.isActive()) {
-      const { items, total } = await ScalicxAPI.listPage(page, limit);
+      const [{ items, total }, all] = await Promise.all([
+        ScalicxAPI.listPage(page, limit),
+        ScalicxAPI.listAll()
+      ]);
       this.list = items;
       this.total = total;
+      this.counts = this.computeCounts(all, total);
       return;
     }
     try {
       const { items, total } = await ScalicxAPI.listPage(page, limit, Filters.toBackend());
       this.list = items;
       this.total = total;
+      this.counts = this.computeCounts(items, total);
     } catch {
       const all = await ScalicxAPI.listAll();
       const filtered = Filters.apply(all);
       this.total = filtered.length;
       this.list = filtered.slice((page - 1) * limit, page * limit);
+      this.counts = this.computeCounts(filtered, filtered.length);
     }
   },
   async add(t) { await ScalicxAPI.create(t); },
@@ -225,8 +259,7 @@ const Tasks = {
   },
   async remove(t) { await ScalicxAPI.remove(t); },
   stats() {
-    const c = s => this.list.filter(t => t.status === s).length;
-    return { total: this.total, backlog: c('backlog'), in_progress: c('in_progress'), done: c('done'), blocked: c('blocked') };
+    return this.counts;
   }
 };
 
@@ -251,7 +284,7 @@ const Filters = {
   apply(list) {
     const f = this.state, q = f.q.trim().toLowerCase();
     return list.filter(t =>
-      (!q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)) &&
+      (!q || (t.taskId || '').toLowerCase().includes(q) || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)) &&
       (!f.status || t.status === f.status) &&
       (!f.priority || t.priority === f.priority) &&
       (!f.type || t.type === f.type) &&
@@ -273,8 +306,11 @@ const BulkJSON = {
     const arr = Array.isArray(parsed) ? parsed : [parsed];
     if (!arr.length) throw new Error('JSON array is empty.');
     const errs = [];
+    const used = new Set();
     arr.forEach((t, i) => {
       if (t && typeof t === 'object') {
+        if (!t.taskId) t.taskId = nextTaskId(used);
+        else used.add(t.taskId);
         if (t.startDate === undefined) t.startDate = null;
         if (t.endDate !== undefined) {
           if (!t.dueDate) t.dueDate = t.endDate;
@@ -378,8 +414,8 @@ const XlsxBuilder = {
     const slug = s => s.replace(/[^a-zA-Z0-9]+/g, '');
     const fileName = `Report_Tasks_${slug(areaTitle) || 'All'}_${slug(assignees.length === 1 ? assignees[0] : assigneeTitle) || 'Tasks'}.xlsx`;
 
-    const headers = ['Work Item', 'Description', 'Category', 'Progress', 'Priority', 'Assigned to', 'Start date', 'Due date', 'Actual End Date', 'Project Location', 'Project Version', 'Issue Raised by', 'Why this Issue', 'Hours'];
-    const widths = [58, 70, 12, 14, 12, 22, 13, 13, 16, 20, 16, 26, 30, 9];
+    const headers = ['Task ID', 'Work Item', 'Description', 'Category', 'Progress', 'Priority', 'Assigned to', 'Start date', 'Due date', 'Actual End Date', 'Project Location', 'Project Version', 'Issue Raised by', 'Why this Issue', 'Hours'];
+    const widths = [14, 58, 70, 12, 14, 12, 22, 13, 13, 16, 20, 16, 26, 30, 9];
     const colsXml = widths.map((w, i) => `<col width="${w}" customWidth="1" style="12" min="${i + 1}" max="${i + 1}"/>`).join('');
 
     const lastRow = tasks.length + 2;
@@ -399,18 +435,18 @@ const XlsxBuilder = {
         const excelStart = fmtDate(t.startDate);
         const excelEnd = fmtDate(t.dueDate);
         const vals = [
-          t.title, t.description, label(t.type), label(t.status), label(t.priority),
+          t.taskId || '', t.title, t.description, label(t.type), label(t.status), label(t.priority),
           devs, excelStart, excelEnd, excelEnd,
           'Embee Ismaillia', '2.0', 'Internal - Scalicx Team', label(t.type), ''
         ];
         return `<row r="${r}" ht="36" customHeight="1" s="12">${vals.map((v, c) =>
-          this.strCell(this.colName(c) + r, c === 3 ? progS : baseS, v)
+          this.strCell(this.colName(c) + r, c === 4 ? progS : baseS, v)
         ).join('')}</row>`;
       })
     ].join('');
 
     const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:N${lastRow}"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols>${colsXml}</cols><sheetData>${taskRowsXml}</sheetData><autoFilter ref="A2:N${lastRow}"/><mergeCells count="1"><mergeCell ref="A1:N1"/></mergeCells><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:O${lastRow}"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols>${colsXml}</cols><sheetData>${taskRowsXml}</sheetData><autoFilter ref="A2:O${lastRow}"/><mergeCells count="1"><mergeCell ref="A1:O1"/></mergeCells><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
 
     const statusRows = ENUMS.status.map(st => ({
       name: label(st),
@@ -421,7 +457,7 @@ const XlsxBuilder = {
       `<row r="1" ht="24" customHeight="1">${['Progress', 'Tasks', 'Area', 'Assigned to'].map((h, i) => this.strCell(this.colName(i) + '1', 8, h)).join('')}</row>`,
       ...statusRows.map((sr, i) => {
         const r = i + 2;
-        return `<row r="${r}">${this.strCell('A' + r, 9, sr.name)}${this.formulaCell('B' + r, 9, `COUNTIF(Tasks!$D$3:$D$${lastRow},A${r})`, sr.count)}${this.strCell('C' + r, 9, areaTitle)}${this.strCell('D' + r, 9, assigneeTitle)}</row>`;
+        return `<row r="${r}">${this.strCell('A' + r, 9, sr.name)}${this.formulaCell('B' + r, 9, `COUNTIF(Tasks!$E$3:$E$${lastRow},A${r})`, sr.count)}${this.strCell('C' + r, 9, areaTitle)}${this.strCell('D' + r, 9, assigneeTitle)}</row>`;
       }),
       `<row r="${sumLast}">${this.strCell('A' + sumLast, 10, 'Total')}${this.formulaCell('B' + sumLast, 10, statusRows.length ? `SUM(B2:B${sumLast - 1})` : '0', tasks.length)}</row>`
     ].join('');
@@ -647,6 +683,7 @@ const UI = {
         : (t.assignments.length ? [...new Set(t.assignments.map(a => a.area))].map(label).join(', ') : '—');
       return `<tr>
         <td class="chk-col" data-label="Select"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
+        <td data-label="ID"><span class="task-id">${esc(t.taskId || '')}</span></td>
         <td class="title-col" data-label="Task"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ''}</td>
         <td data-label="Type"><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
         <td data-label="Priority"><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
@@ -718,6 +755,7 @@ const UI = {
   openForm(t) {
     this.editing = t;
     const f = $('task-form'); $('dlg-title').textContent = t ? 'Edit Task' : 'New Task';
+    f.taskId.value = t && t.taskId ? t.taskId : nextTaskId();
     f.title.value = t ? t.title : ''; f.description.value = t ? t.description : '';
     f.type.value = t ? t.type : 'feature'; f.priority.value = t ? t.priority : 'medium'; f.status.value = t ? t.status : 'backlog';
     f.startDate.value = t && t.startDate ? t.startDate : '';
@@ -729,6 +767,7 @@ const UI = {
     e.preventDefault();
     const f = e.target;
     const data = {
+      taskId: f.taskId.value.trim() || nextTaskId(),
       title: f.title.value.trim(), description: f.description.value.trim(), type: f.type.value, priority: f.priority.value, status: f.status.value,
       assignments: [...$('assign-list').children].map(r => ({ area: r.children[0].value, assignee: r.children[1].value })),
       startDate: f.startDate.value || null,
@@ -786,6 +825,7 @@ const UI = {
         <button type="button" class="btn small" data-rm-assign="${i}" data-ai="${ai}" title="Remove assignment">✕</button>
       </div>`).join('');
       return `<tr><td data-label="#">${i + 1}</td>
+        <td data-label="Task ID"><input data-i="${i}" data-k="taskId" value="${esc(t.taskId || '')}"></td>
         <td data-label="Title"><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
         <td data-label="Description"><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
         <td data-label="Type"><select data-i="${i}" data-k="type">${selOpt(ENUMS.type, t.type)}</select></td>
