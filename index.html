@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Task Manager</title>
-    <link rel="stylesheet" href="styles.css?v=3" />
+    <link rel="stylesheet" href="styles.css?v=4" />
   </head>
   <body>
     <header class="top">
@@ -55,7 +55,7 @@
 
         <div id="bulk-bar" class="bulk-bar" hidden>
           <strong id="bulk-count">0 selected</strong>
-          <select id="b-status" title="Bulk Status"></select>
+          <select id="b-status" title="Bulk Status (applies to all areas)"></select>
           <select id="b-priority" title="Bulk Priority"></select>
           <select id="b-type" title="Bulk Type"></select>
           <select id="b-area" title="Bulk Area"></select>
@@ -87,9 +87,8 @@
                 <th>Title</th>
                 <th>Type</th>
                 <th>Priority</th>
-                <th>Status</th>
-                <th>Assigned Developers</th>
-                <th>Areas</th>
+                <th>Overall Status</th>
+                <th>Areas (Area · Developer · Status)</th>
                 <th>Start Date</th>
                 <th>Due Date</th>
                 <th>Actions</th>
@@ -122,6 +121,8 @@
         <p class="muted">
           Paste a JSON array of task objects below. Tasks are validated and
           previewed first; nothing is saved until you click Import All.
+          Each assignment has its own <code>status</code>; the task's overall
+          status is calculated automatically from them.
         </p>
         <div class="example-box">
           <div class="example-head">
@@ -141,9 +142,10 @@
     "description": "Reset unread badge when notifications are opened",
     "type": "bug",
     "priority": "high",
-    "status": "backlog",
+    "status": "in_progress",
     "assignments": [
-      { "area": "frontend", "assignee": "Marko Sobhy" }
+      { "area": "frontend", "assignee": "Marko Sobhy", "status": "done" },
+      { "area": "backend", "assignee": "Hazem Ali Sheba", "status": "in_progress" }
     ],
     "startDate": "2026-12-01",
     "dueDate": "2026-12-15"
@@ -164,7 +166,7 @@
         <textarea
           id="ai-input"
           rows="12"
-          placeholder='[{"title": "Fix login bug", "description": "...", "type": "bug", "priority": "high", "status": "backlog", "assignments": [], "dueDate": null}]'
+          placeholder='[{"title": "Fix login bug", "description": "...", "type": "bug", "priority": "high", "status": "backlog", "assignments": [{"area": "frontend", "assignee": "Marko Sobhy", "status": "backlog"}], "dueDate": null}]'
         ></textarea>
         <div class="actions">
           <button id="ai-generate" class="btn primary">
@@ -186,8 +188,8 @@
                 <th>Description</th>
                 <th>Type</th>
                 <th>Priority</th>
-                <th>Status</th>
-                <th>Assignments</th>
+                <th>Overall Status</th>
+                <th>Assignments (Area · Dev · Status)</th>
                 <th>Start Date</th>
                 <th>Due Date</th>
                 <th></th>
@@ -223,17 +225,20 @@
             <select name="priority"></select
           ></label>
           <label
-            >Status
-            <select name="status"></select
-          ></label>
+            >Overall Status
+            <select name="status"></select>
+            <small id="status-hint" class="muted" hidden
+              >Automatic: calculated from each area's status below.</small
+            >
+          </label>
           <label>Start Date <input name="startDate" type="date" /></label>
           <label>Due Date <input name="dueDate" type="date" /></label>
         </div>
         <fieldset>
-          <legend>Assignments</legend>
+          <legend>Assignments (Area · Developer · Status)</legend>
           <div id="assign-list"></div>
           <button type="button" id="add-assign" class="btn small">
-            + Add developer
+            + Add area / developer
           </button>
         </fieldset>
         <div class="actions">
@@ -254,6 +259,6 @@
     </dialog>
 
     <div id="toast" class="toast" hidden></div>
-    <script src="app.js?v=6"></script>
+    <script src="app.js?v=7"></script>
   </body>
 </html>
