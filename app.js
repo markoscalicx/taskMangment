@@ -26,6 +26,7 @@ const TASK_KEYS = [
   "startDate",
   "dueDate",
 ];
+const ASSIGN_KEYS = "area,assignee,status";
 const nextTaskId = (used = new Set()) => {
   let max = ScalicxAPI.maxRecordId || 0;
   for (const t of Tasks.list) {
@@ -55,6 +56,36 @@ const esc = (s) =>
         c
       ],
   );
+
+/* ========== Per-area status helpers ========== */
+/* Overall task status is derived from the status of each assignment (area):
+   - all the same            -> that status
+   - any blocked             -> blocked
+   - otherwise (mixed)       -> in_progress                                  */
+const deriveStatus = (assignments, fallback = "backlog") => {
+  if (!assignments || !assignments.length) return fallback;
+  const set = new Set(assignments.map((a) => a.status));
+  if (set.size === 1) return [...set][0];
+  if (set.has("blocked")) return "blocked";
+  return "in_progress";
+};
+const syncStatus = (t) => {
+  if (t && Array.isArray(t.assignments) && t.assignments.length)
+    t.status = deriveStatus(t.assignments, t.status);
+  return t;
+};
+/* Old records have no status on assignments: inherit the task status. */
+const normalizeAssignments = (t) => {
+  if (t && Array.isArray(t.assignments)) {
+    const def = ENUMS.status.includes(t.status) ? t.status : "backlog";
+    t.assignments.forEach((a) => {
+      if (a && typeof a === "object" && a.status === undefined) a.status = def;
+    });
+    syncStatus(t);
+  }
+  return t;
+};
+const doneCount = (t) => t.assignments.filter((a) => a.status === "done").length;
 
 /* ========== Theme (Light / Dark) ========== */
 const Theme = {
@@ -150,6 +181,7 @@ const ScalicxAPI = {
             if (a && a.assignee === "Marco Sobhy") a.assignee = "Marko Sobhy";
           });
         }
+        normalizeAssignments(parsed);
       }
       if (Validator.task(parsed, false).length === 0) {
         TaskIds.set(parsed, item.id);
@@ -260,12 +292,13 @@ const Validator = {
             a.assignee.trim().length > 0;
         if (
           !a ||
-          Object.keys(a).sort().join() !== "area,assignee" ||
+          Object.keys(a).sort().join() !== ASSIGN_KEYS ||
           !ENUMS.area.includes(a.area) ||
+          !ENUMS.status.includes(a.status) ||
           !validAssignee
         ) {
           e.push(
-            "invalid assignment (assignee must be one of: " +
+            "invalid assignment (needs area, assignee and status; assignee must be one of: " +
               ENUMS.assignee.join(", ") +
               ")",
           );
@@ -427,6 +460,20 @@ const Filters = {
   reset() {
     Object.keys(this.state).forEach((k) => (this.state[k] = ""));
   },
+  /* Area / developer / status filters match against the SAME assignment, so
+     "backend + done" means the backend part is done. */
+  assignmentMatch(t) {
+    const f = this.state;
+    if (!f.area && !f.dev && !f.status) return true;
+    if (!t.assignments.length)
+      return !f.area && !f.dev && (!f.status || t.status === f.status);
+    return t.assignments.some(
+      (a) =>
+        (!f.area || a.area === f.area) &&
+        (!f.dev || a.assignee === f.dev) &&
+        (!f.status || a.status === f.status),
+    );
+  },
   apply(list) {
     const f = this.state,
       q = f.q.trim().toLowerCase();
@@ -436,11 +483,9 @@ const Filters = {
           (t.taskId || "").toLowerCase().includes(q) ||
           t.title.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q)) &&
-        (!f.status || t.status === f.status) &&
+        this.assignmentMatch(t) &&
         (!f.priority || t.priority === f.priority) &&
         (!f.type || t.type === f.type) &&
-        (!f.area || t.assignments.some((a) => a.area === f.area)) &&
-        (!f.dev || t.assignments.some((a) => a.assignee === f.dev)) &&
         (!f.from || (t.dueDate && t.dueDate >= f.from)) &&
         (!f.to || (t.dueDate && t.dueDate <= f.to)),
     );
@@ -477,6 +522,7 @@ const BulkJSON = {
           if (!t.dueDate) t.dueDate = t.endDate;
           delete t.endDate;
         }
+        normalizeAssignments(t);
       }
       Validator.task(t).forEach((m) => errs.push(`Task ${i + 1}: ${m}`));
     });
@@ -492,6 +538,8 @@ const BulkJSON = {
 };
 
 /* ========== Excel (.xlsx) export matching Report_Tasks template ========== */
+/* One row per assignment (area + developer + status); tasks without
+   assignments get a single row using the task status. */
 const XlsxBuilder = {
   crcTable: (() => {
     const t = new Uint32Array(256);
@@ -600,6 +648,17 @@ const XlsxBuilder = {
     const slug = (s) => s.replace(/[^a-zA-Z0-9]+/g, "");
     const fileName = `Report_Tasks_${slug(areaTitle) || "All"}_${slug(assignees.length === 1 ? assignees[0] : assigneeTitle) || "Tasks"}.xlsx`;
 
+    const items = tasks.flatMap((t) =>
+      t.assignments.length
+        ? t.assignments.map((a) => ({
+            t,
+            area: label(a.area),
+            dev: a.assignee,
+            status: a.status,
+          }))
+        : [{ t, area: "", dev: "", status: t.status }],
+    );
+
     const headers = [
       "Task ID",
       "Work Item",
@@ -608,6 +667,7 @@ const XlsxBuilder = {
       "Progress",
       "Priority",
       "Assigned to",
+      "Area",
       "Start date",
       "Due date",
       "Actual End Date",
@@ -617,7 +677,10 @@ const XlsxBuilder = {
       "Why this Issue",
       "Hours",
     ];
-    const widths = [14, 58, 70, 12, 14, 12, 22, 13, 13, 16, 20, 16, 26, 30, 9];
+    const widths = [
+      14, 58, 70, 12, 14, 12, 22, 12, 13, 13, 16, 20, 16, 26, 30, 9,
+    ];
+    const lastCol = this.colName(headers.length - 1);
     const colsXml = widths
       .map(
         (w, i) =>
@@ -625,22 +688,20 @@ const XlsxBuilder = {
       )
       .join("");
 
-    const lastRow = tasks.length + 2;
+    const lastRow = items.length + 2;
+    const fmtDate = (d) => {
+      if (!d) return "";
+      const [y, m, day] = d.split("-").map(Number);
+      return `${m}/${day}/${y}`;
+    };
     const taskRowsXml = [
       `<row r="1" ht="30" customHeight="1" s="12">${this.strCell("A1", 11, reportTitle)}</row>`,
       `<row r="2" ht="25" customHeight="1" s="12">${headers.map((h, i) => this.strCell(this.colName(i) + "2", 1, h)).join("")}</row>`,
-      ...tasks.map((t, idx) => {
+      ...items.map((it, idx) => {
+        const t = it.t;
         const r = idx + 3;
         const baseS = idx % 2 === 0 ? 2 : 5;
         const progS = idx % 2 === 0 ? 3 : 6;
-        const devs = [...new Set(t.assignments.map((a) => a.assignee))].join(
-          ", ",
-        );
-        const fmtDate = (d) => {
-          if (!d) return "";
-          const [y, m, day] = d.split("-").map(Number);
-          return `${m}/${day}/${y}`;
-        };
         const excelStart = fmtDate(t.startDate);
         const excelEnd = fmtDate(t.dueDate);
         const vals = [
@@ -648,9 +709,10 @@ const XlsxBuilder = {
           t.title,
           t.description,
           label(t.type),
-          label(t.status),
+          label(it.status),
           label(t.priority),
-          devs,
+          it.dev,
+          it.area,
           excelStart,
           excelEnd,
           excelEnd,
@@ -669,12 +731,12 @@ const XlsxBuilder = {
     ].join("");
 
     const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:O${lastRow}"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols>${colsXml}</cols><sheetData>${taskRowsXml}</sheetData><autoFilter ref="A2:O${lastRow}"/><mergeCells count="1"><mergeCell ref="A1:O1"/></mergeCells><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${lastCol}${lastRow}"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols>${colsXml}</cols><sheetData>${taskRowsXml}</sheetData><autoFilter ref="A2:${lastCol}${lastRow}"/><mergeCells count="1"><mergeCell ref="A1:${lastCol}1"/></mergeCells><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
 
     const statusRows = ENUMS.status
       .map((st) => ({
         name: label(st),
-        count: tasks.filter((t) => t.status === st).length,
+        count: items.filter((it) => it.status === st).length,
       }))
       .filter((x) => x.count > 0);
     const sumLast = statusRows.length + 2;
@@ -684,7 +746,7 @@ const XlsxBuilder = {
         const r = i + 2;
         return `<row r="${r}">${this.strCell("A" + r, 9, sr.name)}${this.formulaCell("B" + r, 9, `COUNTIF(Tasks!$E$3:$E$${lastRow},A${r})`, sr.count)}${this.strCell("C" + r, 9, areaTitle)}${this.strCell("D" + r, 9, assigneeTitle)}</row>`;
       }),
-      `<row r="${sumLast}">${this.strCell("A" + sumLast, 10, "Total")}${this.formulaCell("B" + sumLast, 10, statusRows.length ? `SUM(B2:B${sumLast - 1})` : "0", tasks.length)}</row>`,
+      `<row r="${sumLast}">${this.strCell("A" + sumLast, 10, "Total")}${this.formulaCell("B" + sumLast, 10, statusRows.length ? `SUM(B2:B${sumLast - 1})` : "0", items.length)}</row>`,
     ].join("");
     const sheet2 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:D${sumLast}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="14.5"/><cols><col width="18" customWidth="1" style="12" min="1" max="1"/><col width="10" customWidth="1" style="12" min="2" max="2"/><col width="22" customWidth="1" style="12" min="3" max="3"/><col width="28" customWidth="1" style="12" min="4" max="4"/></cols><sheetData>${sumRowsXml}</sheetData><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/></worksheet>`;
@@ -763,7 +825,10 @@ const UI = {
     $("f-priority").innerHTML = this.opts(ENUMS.priority, "All priorities");
     $("f-type").innerHTML = this.opts(ENUMS.type, "All types");
     $("f-area").innerHTML = this.opts(ENUMS.area, "All areas");
-    $("b-status").innerHTML = this.opts(ENUMS.status, "Status: Keep");
+    $("b-status").innerHTML = this.opts(
+      ENUMS.status,
+      "Status (all areas): Keep",
+    );
     $("b-priority").innerHTML = this.opts(ENUMS.priority, "Priority: Keep");
     $("b-type").innerHTML = this.opts(ENUMS.type, "Type: Keep");
     $("b-area").innerHTML = this.opts(ENUMS.area, "Area: Keep");
@@ -834,7 +899,13 @@ const UI = {
 
     $("new-task").onclick = () => this.openForm(null);
     $("dlg-cancel").onclick = () => $("task-dialog").close();
-    $("add-assign").onclick = () => this.addAssignRow();
+    $("add-assign").onclick = () => {
+      this.addAssignRow();
+      this.refreshFormStatus();
+    };
+    $("assign-list").addEventListener("change", () =>
+      this.refreshFormStatus(),
+    );
     $("task-form").onsubmit = (e) => this.submitForm(e);
     $("rows").onclick = (e) => {
       const desc = e.target.closest(".desc");
@@ -860,23 +931,25 @@ const UI = {
       const field = el.dataset.inline;
       if (!field) return;
       const t = Tasks.list[+el.dataset.i];
+      const ai = +el.dataset.ai;
       const next = { ...t, assignments: t.assignments.map((a) => ({ ...a })) };
-      if (field === "assignee") {
-        next.assignments = el.value
-          ? [
-              {
-                area: next.assignments[0]?.area || "frontend",
-                assignee: el.value,
-              },
-            ]
-          : [];
-      } else if (field === "area") {
-        if (next.assignments.length) next.assignments[0].area = el.value;
+      if (field === "a-area") {
+        next.assignments[ai].area = el.value;
+      } else if (field === "a-assignee") {
+        next.assignments[ai].assignee = el.value;
+      } else if (field === "a-status") {
+        next.assignments[ai].status = el.value;
+      } else if (field === "a-new") {
+        if (!el.value) return;
+        next.assignments = [
+          { area: "frontend", assignee: el.value, status: next.status },
+        ];
       } else if (field === "startDate" || field === "dueDate") {
         next[field] = el.value || null;
       } else {
         next[field] = el.value;
       }
+      syncStatus(next);
       el.disabled = true;
       try {
         await Tasks.update(t, next);
@@ -940,6 +1013,11 @@ const UI = {
         this.pending[+el.dataset.assignDev].assignments[
           +el.dataset.ai
         ].assignee = el.value;
+      } else if (el.dataset.assignStatus !== undefined) {
+        const t = this.pending[+el.dataset.assignStatus];
+        t.assignments[+el.dataset.ai].status = el.value;
+        syncStatus(t);
+        this.renderPreview();
       }
     });
     $("ai-rows").addEventListener("click", (e) => {
@@ -949,13 +1027,18 @@ const UI = {
         this.pending.splice(+b.dataset.rm, 1);
         this.renderPreview();
       } else if (b.dataset.addAssign !== undefined) {
-        this.pending[+b.dataset.addAssign].assignments.push({
+        const t = this.pending[+b.dataset.addAssign];
+        t.assignments.push({
           area: "frontend",
           assignee: ENUMS.assignee[0],
+          status: t.status,
         });
+        syncStatus(t);
         this.renderPreview();
       } else if (b.dataset.rmAssign !== undefined) {
-        this.pending[+b.dataset.rmAssign].assignments.splice(+b.dataset.ai, 1);
+        const t = this.pending[+b.dataset.rmAssign];
+        t.assignments.splice(+b.dataset.ai, 1);
+        syncStatus(t);
         this.renderPreview();
       }
     });
@@ -1013,29 +1096,34 @@ const UI = {
       .map((t) => {
         const idx = Tasks.list.indexOf(t);
         const checked = this.selected.has(t) ? "checked" : "";
-        const devsCell =
-          t.assignments.length <= 1
-            ? `<select class="inline-sel" data-inline="assignee" data-i="${idx}">${selOpt(ENUMS.assignee, t.assignments[0]?.assignee || "", "Unassigned")}</select>`
-            : esc(
-                [...new Set(t.assignments.map((a) => a.assignee))].join(", "),
-              );
-        const areaCell =
-          t.assignments.length === 1
-            ? `<select class="inline-sel" data-inline="area" data-i="${idx}">${selOpt(ENUMS.area, t.assignments[0].area)}</select>`
-            : t.assignments.length
-              ? [...new Set(t.assignments.map((a) => a.area))]
-                  .map(label)
-                  .join(", ")
-              : "—";
+
+        const statusCell = t.assignments.length
+          ? `${this.badge("s", t.status)}<div class="progress-note">${doneCount(t)}/${t.assignments.length} areas done</div>`
+          : `<select class="inline-sel status-sel s-${t.status}" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select>`;
+
+        const assignCell = t.assignments.length
+          ? `<div class="assign-list">${t.assignments
+              .map((a, ai) => {
+                const devs = ENUMS.assignee.includes(a.assignee)
+                  ? ENUMS.assignee
+                  : [...ENUMS.assignee, a.assignee];
+                return `<div class="assign-item">
+                <select class="inline-sel" data-inline="a-area" data-i="${idx}" data-ai="${ai}" title="Area">${selOpt(ENUMS.area, a.area)}</select>
+                <select class="inline-sel" data-inline="a-assignee" data-i="${idx}" data-ai="${ai}" title="Developer">${selOpt(devs, a.assignee)}</select>
+                <select class="inline-sel status-sel s-${a.status}" data-inline="a-status" data-i="${idx}" data-ai="${ai}" title="Status for this area">${selOpt(ENUMS.status, a.status)}</select>
+              </div>`;
+              })
+              .join("")}</div>`
+          : `<select class="inline-sel" data-inline="a-new" data-i="${idx}">${selOpt(ENUMS.assignee, "", "Unassigned")}</select>`;
+
         return `<tr>
         <td class="chk-col" data-label="Select"><input type="checkbox" class="row-chk" data-i="${idx}" ${checked}></td>
         <td data-label="ID"><span class="task-id">${esc(t.taskId || "")}</span></td>
         <td class="title-col" data-label="Task"><strong class="title-text">${esc(t.title)}</strong>${t.description ? `<div class="desc" title="Click to expand/collapse">${esc(t.description)}</div>` : ""}</td>
         <td data-label="Type"><select class="inline-sel" data-inline="type" data-i="${idx}">${selOpt(ENUMS.type, t.type)}</select></td>
         <td data-label="Priority"><select class="inline-sel" data-inline="priority" data-i="${idx}">${selOpt(ENUMS.priority, t.priority)}</select></td>
-        <td data-label="Status"><select class="inline-sel status-sel s-${t.status}" data-inline="status" data-i="${idx}">${selOpt(ENUMS.status, t.status)}</select></td>
-        <td data-label="Assigned to">${devsCell}</td>
-        <td data-label="Area">${areaCell}</td>
+        <td class="status-col" data-label="Overall Status">${statusCell}</td>
+        <td class="assign-col" data-label="Areas">${assignCell}</td>
         <td data-label="Start Date"><input type="date" class="inline-date" data-inline="startDate" data-i="${idx}" value="${t.startDate || ""}"></td>
         <td data-label="Due Date"><input type="date" class="inline-date" data-inline="dueDate" data-i="${idx}" value="${t.dueDate || ""}"></td>
         <td class="act-col" data-label="Actions"><button class="btn small" data-act="edit" data-i="${idx}">Edit</button><button class="btn small danger" data-act="del" data-i="${idx}">Delete</button></td></tr>`;
@@ -1088,24 +1176,32 @@ const UI = {
           ...t,
           assignments: t.assignments.map((a) => ({ ...a })),
         };
-        if (status) next.status = status;
         if (priority) next.priority = priority;
         if (type) next.type = type;
         if (startDate) next.startDate = startDate;
         if (dueDate) next.dueDate = dueDate;
+        if (status) {
+          next.status = status;
+          next.assignments.forEach((a) => (a.status = status));
+        }
         if (assignee || area) {
-          if (assignee) {
-            next.assignments = [
-              {
-                area: area || next.assignments[0]?.area || "frontend",
-                assignee,
-              },
-            ];
-          } else if (area && next.assignments.length) {
-            next.assignments = next.assignments.map((a) => ({ ...a, area }));
+          if (!next.assignments.length) {
+            if (assignee)
+              next.assignments = [
+                {
+                  area: area || "frontend",
+                  assignee,
+                  status: next.status,
+                },
+              ];
+          } else {
+            next.assignments.forEach((a) => {
+              if (assignee) a.assignee = assignee;
+              if (area) a.area = area;
+            });
           }
         }
-        return next;
+        return syncStatus(next);
       });
       [
         "b-status",
@@ -1126,16 +1222,43 @@ const UI = {
       btn.disabled = false;
     }
   },
-  addAssignRow(a = { area: "frontend", assignee: ENUMS.assignee[0] }) {
+  addAssignRow(a) {
+    const f = $("task-form");
+    a = a || {
+      area: "frontend",
+      assignee: ENUMS.assignee[0],
+      status: f.status.value || "backlog",
+    };
     const d = document.createElement("div");
     d.className = "arow";
-    d.innerHTML = `<select>${this.opts(ENUMS.area)}</select><select>${this.opts(ENUMS.assignee)}</select><button type="button" class="btn small">✕</button>`;
+    d.innerHTML = `<select title="Area">${this.opts(ENUMS.area)}</select><select title="Developer">${this.opts(ENUMS.assignee)}</select><select title="Status for this area">${this.opts(ENUMS.status)}</select><button type="button" class="btn small">✕</button>`;
     d.children[0].value = a.area;
     d.children[1].value = ENUMS.assignee.includes(a.assignee)
       ? a.assignee
       : ENUMS.assignee[0];
-    d.children[2].onclick = () => d.remove();
+    d.children[2].value = ENUMS.status.includes(a.status)
+      ? a.status
+      : "backlog";
+    d.children[3].onclick = () => {
+      d.remove();
+      this.refreshFormStatus();
+    };
     $("assign-list").appendChild(d);
+  },
+  /* Overall status is automatic while the task has assignments. */
+  refreshFormStatus() {
+    const f = $("task-form");
+    const rows = [...$("assign-list").children];
+    if (rows.length) {
+      f.status.value = deriveStatus(
+        rows.map((r) => ({ status: r.children[2].value })),
+      );
+      f.status.disabled = true;
+      $("status-hint").hidden = false;
+    } else {
+      f.status.disabled = false;
+      $("status-hint").hidden = true;
+    }
   },
   openForm(t) {
     this.editing = t;
@@ -1146,11 +1269,13 @@ const UI = {
     f.description.value = t ? t.description : "";
     f.type.value = t ? t.type : "feature";
     f.priority.value = t ? t.priority : "medium";
+    f.status.disabled = false;
     f.status.value = t ? t.status : "backlog";
     f.startDate.value = t && t.startDate ? t.startDate : "";
     f.dueDate.value = t && t.dueDate ? t.dueDate : "";
     $("assign-list").innerHTML = "";
     (t ? t.assignments : []).forEach((a) => this.addAssignRow(a));
+    this.refreshFormStatus();
     $("task-dialog").showModal();
   },
   async submitForm(e) {
@@ -1166,10 +1291,12 @@ const UI = {
       assignments: [...$("assign-list").children].map((r) => ({
         area: r.children[0].value,
         assignee: r.children[1].value,
+        status: r.children[2].value,
       })),
       startDate: f.startDate.value || null,
       dueDate: f.dueDate.value || null,
     };
+    syncStatus(data);
     const errs = Validator.task(data);
     if (errs.length) return this.toast(errs[0], true);
     const saveBtn = f.querySelector('button[type="submit"]');
@@ -1241,18 +1368,20 @@ const UI = {
             (a, ai) => `<div class="preview-arow">
         <select data-assign-area="${i}" data-ai="${ai}">${selOpt(ENUMS.area, a.area)}</select>
         <select data-assign-dev="${i}" data-ai="${ai}">${selOpt(ENUMS.assignee, a.assignee)}</select>
+        <select data-assign-status="${i}" data-ai="${ai}">${selOpt(ENUMS.status, a.status)}</select>
         <button type="button" class="btn small" data-rm-assign="${i}" data-ai="${ai}" title="Remove assignment">✕</button>
       </div>`,
           )
           .join("");
+        const locked = (t.assignments || []).length ? "disabled" : "";
         return `<tr><td data-label="#">${i + 1}</td>
         <td data-label="Task ID"><input data-i="${i}" data-k="taskId" value="${esc(t.taskId || "")}"></td>
         <td data-label="Title"><input data-i="${i}" data-k="title" value="${esc(t.title)}"></td>
         <td data-label="Description"><textarea data-i="${i}" data-k="description" rows="2">${esc(t.description)}</textarea></td>
         <td data-label="Type"><select data-i="${i}" data-k="type">${selOpt(ENUMS.type, t.type)}</select></td>
         <td data-label="Priority"><select data-i="${i}" data-k="priority">${selOpt(ENUMS.priority, t.priority)}</select></td>
-        <td data-label="Status"><select data-i="${i}" data-k="status">${selOpt(ENUMS.status, t.status)}</select></td>
-        <td data-label="Assignments"><div class="preview-assigns">${assigns}<button type="button" class="btn small" data-add-assign="${i}">+ Assign</button></div></td>
+        <td data-label="Overall Status"><select data-i="${i}" data-k="status" ${locked} title="${locked ? "Automatic: derived from each area's status" : ""}">${selOpt(ENUMS.status, t.status)}</select></td>
+        <td data-label="Assignments (Area / Dev / Status)"><div class="preview-assigns">${assigns}<button type="button" class="btn small" data-add-assign="${i}">+ Assign</button></div></td>
         <td data-label="Start Date"><input type="date" data-i="${i}" data-k="startDate" value="${t.startDate || ""}"></td>
         <td data-label="Due Date"><input type="date" data-i="${i}" data-k="dueDate" value="${t.dueDate || ""}"></td>
         <td data-label="Actions"><button class="btn small danger" data-rm="${i}">Remove</button></td></tr>`;
@@ -1273,11 +1402,13 @@ const UI = {
     const n = this.pending.length;
     try {
       await Tasks.addMany(
-        this.pending.map((t) => ({
-          ...t,
-          title: t.title.trim(),
-          description: t.description.trim(),
-        })),
+        this.pending.map((t) =>
+          syncStatus({
+            ...t,
+            title: t.title.trim(),
+            description: t.description.trim(),
+          }),
+        ),
       );
       this.clearPreview();
       $("ai-input").value = "";
